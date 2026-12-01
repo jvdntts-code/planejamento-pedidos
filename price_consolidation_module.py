@@ -1,5 +1,10 @@
 """Consolidação de listas ZM para consultas exatas no Excel."""
 import io
+import base64
+import json
+import urllib.request
+import urllib.error
+import urllib.parse
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 import unicodedata
@@ -9,6 +14,7 @@ from pathlib import PurePosixPath
 
 import pandas as pd
 import streamlit as st
+from auth_module import current_username, user_storage_prefix, _data_settings, _github_headers
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font
@@ -254,16 +260,138 @@ def excel_bytes(df):
 
 
 # Política Comercial ZM — Cliente Diamante (percentuais informados pelo usuário).
-DIAMANTE_DESCONTOS = {
-    "eletrico": (10, 4, 10, 5, 5, 6),
-    "mecanico": (10, 4, 10, 5),
+DIAMANTE_PADRAO = {
+    "eletrico_nacional": "10 + 4 + 10 + 5 + 5 + 6 + 11,83",
+    "eletrico_importado": "10 + 4 + 10 + 5 + 5 + 6 + 14,58",
+    "mecanico_nacional": "10 + 4 + 10 + 5 + 11,83",
+    "mecanico_importado": "10 + 4 + 10 + 5 + 14,58",
 }
-DIAMANTE_DIF = {"nacional": Decimal("11.83"), "importado": Decimal("14.58")}
+DIAMANTE_LABELS = {
+    "eletrico_nacional": "Elétrico nacional",
+    "eletrico_importado": "Elétrico importado",
+    "mecanico_nacional": "Mecânico nacional",
+    "mecanico_importado": "Mecânico importado",
+}
+
+
+def parse_politica(politica):
+    factors = {}
+    for key, label in DIAMANTE_LABELS.items():
+        raw = str(politica[key]).strip()
+        parts = raw.split("+")
+        if not raw or len(parts) > 30:
+            raise ValueError(f"{label}: informe de 1 a 30 descontos; use 0 se não houver desconto.")
+        factor = Decimal(1)
+        for part in parts:
+            part = part.strip().replace(",", ".")
+            if not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,8})?", part):
+                raise ValueError(f"{label}: use percentuais separados por +, por exemplo 10 + 4 + 11,83.")
+            value = Decimal(part)
+            if not Decimal(0) <= value <= Decimal(100):
+                raise ValueError(f"{label}: cada desconto deve estar entre 0 e 100%.")
+            factor *= Decimal(1) - value / Decimal(100)
+        factors[key] = factor
+    return factors
+
+
+def _politica_endpoint():
+    # Não publicar condições comerciais em repositório público.
+    repo, branch, token = _data_settings()
+    if not token:
+        raise ValueError("GITHUB_TOKEN não configurado.")
+    if not current_username():
+        raise ValueError("Usuário não autenticado.")
+    headers = _github_headers(token)
+    base = f"https://api.github.com/repos/{repo}"
+    with urllib.request.urlopen(urllib.request.Request(base, headers=headers), timeout=10) as response:
+        metadata = json.load(response)
+    if not metadata.get("private"):
+        raise ValueError("O repositório de dados precisa ser privado para salvar a política comercial.")
+    path = urllib.parse.quote(f"{user_storage_prefix()}/compras/zm_diamante.json", safe="/")
+    return f"{base}/contents/{path}", branch, headers
+
+
+def _ler_politica(url, branch, headers):
+    request = urllib.request.Request(f"{url}?ref={urllib.parse.quote(branch, safe='')}", headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            payload = json.load(response)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return DIAMANTE_PADRAO.copy(), None
+        raise
+    data = json.loads(base64.b64decode(payload["content"]).decode("utf-8"))
+    policy = {key: str(data[key]) for key in DIAMANTE_PADRAO}
+    parse_politica(policy)
+    return policy, payload["sha"]
+
+
+def _salvar_politica(policy):
+    parse_politica(policy)
+    url, branch, headers = _politica_endpoint()
+    _, sha = _ler_politica(url, branch, headers)
+    payload = {
+        "message": "Atualiza política comercial do usuário",
+        "branch": branch,
+        "content": base64.b64encode(json.dumps(policy, ensure_ascii=False).encode("utf-8")).decode("ascii"),
+    }
+    if sha:
+        payload["sha"] = sha
+    request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
+                                     headers={**headers, "Content-Type": "application/json"}, method="PUT")
+    with urllib.request.urlopen(request, timeout=15) as response:
+        response.read()
+
+
+def render_politica_editavel():
+    prefix = "zm_policy_" + user_storage_prefix() + "_"
+    state_key = prefix + "active"
+    if state_key not in st.session_state:
+        try:
+            policy, _ = _ler_politica(*_politica_endpoint())
+        except Exception as exc:
+            policy = DIAMANTE_PADRAO.copy()
+            st.session_state[prefix + "load_warning"] = f"Não foi possível recuperar a política salva: {exc}. Confira os valores antes de exportar."
+        st.session_state[state_key] = policy
+    with st.expander("Editar política comercial Diamante", expanded=True):
+        warning = st.session_state.get(prefix + "load_warning")
+        if warning:
+            st.warning(warning)
+        st.caption("Informe os descontos sucessivos separados por +. Inclua a DIF. ICMS no percentual desejado. Use 0 para desativar um desconto ou remova a parcela.")
+        if st.button("Restaurar percentuais originais", key=prefix+"reset"):
+            st.session_state[state_key] = DIAMANTE_PADRAO.copy()
+            for key, value in DIAMANTE_PADRAO.items():
+                st.session_state[prefix+key] = value
+        policy = {}
+        for key, label in DIAMANTE_LABELS.items():
+            policy[key] = st.text_input(label, value=st.session_state[state_key][key], key=prefix+key)
+        try:
+            factors = parse_politica(policy)
+        except (ValueError, InvalidOperation) as exc:
+            st.error(str(exc))
+            st.info("Corrija os percentuais para liberar a exportação com descontos.")
+            return None
+        st.session_state[state_key] = policy.copy()
+        st.dataframe(pd.DataFrame([
+            {"Regra": DIAMANTE_LABELS[key], "Desconto efetivo (%)": float((1-factor)*100),
+             "Multiplicador": float(factor)}
+            for key, factor in factors.items()
+        ]), hide_index=True, use_container_width=True)
+        if st.button("Salvar política para próximas importações", key=prefix+"save"):
+            try:
+                _salvar_politica(policy)
+                st.session_state.pop(prefix+"load_warning", None)
+                st.success("Política comercial salva para seu usuário.")
+            except Exception as exc:
+                st.warning(f"Não foi possível salvar permanentemente: {exc}. Os valores atuais continuam válidos nesta sessão.")
+    return factors
+
+
 DIAMANTE_FIELDS = ["Preço líquido Diamante (R$)", "Desconto efetivo Diamante (%)",
                    "Multiplicador Diamante", "Segmento Diamante", "Situação Diamante"]
 
 
-def calcular_diamante(df):
+def calcular_diamante(df, factors):
     """Aplica a política sucessiva sobre C, nunca sobre o líquido original J."""
     rows = []
     for segment, origin, price in df[[HEADERS[19], HEADERS[13], HEADERS[2]]].itertuples(index=False, name=None):
@@ -272,7 +400,7 @@ def calcular_diamante(df):
                "imp": "importado", "importado": "importado"}.get(norm(origin))
         segment_label = {"eletrico": "Elétrico", "mecanico": "Mecânico"}.get(seg)
         result = [None, None, None, segment_label, None]
-        if seg not in DIAMANTE_DESCONTOS or ori is None:
+        if ori is None or f"{seg}_{ori}" not in factors:
             result[4] = "Conferir segmento/origem"
         else:
             try:
@@ -284,9 +412,7 @@ def calcular_diamante(df):
             except (InvalidOperation, ValueError, TypeError):
                 result[4] = "Conferir preço unitário"
             else:
-                factor = Decimal(1)
-                for d in (*DIAMANTE_DESCONTOS[seg], DIAMANTE_DIF[ori]):
-                    factor *= Decimal(1) - Decimal(d) / Decimal(100)
+                factor = factors[f"{seg}_{ori}"]
                 liquid = (p * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 result = [float(liquid), float((1-factor)*100), float(factor),
                           segment_label, "Calculado"]
@@ -327,21 +453,17 @@ def render_consolidacao_precos():
                          help="Aplica todos os percentuais informados, inclusive DIF. ICMS, como descontos sucessivos sobre o preço unitário original.")
     calculado = None
     if aplicar:
-        st.caption("DIF. ICMS tratado como desconto sucessivo de 11,83% (nacional) ou 14,58% (importado). Sem acréscimo de IPI. O preço original e o líquido do fornecedor ficam intactos; arredondamento somente no preço final, a 2 casas decimais.")
-        calculado = calcular_diamante(df)
+        factors = render_politica_editavel()
+        if factors is None:
+            return
+        st.caption("Os percentuais configurados são aplicados como descontos sucessivos sobre o preço unitário original, sem acréscimo de IPI. Arredondamento apenas no preço final.")
+        calculado = calcular_diamante(df, factors)
         ok = calculado[DIAMANTE_FIELDS[-1]].eq("Calculado")
         st.success(f"{int(ok.sum())} produtos com preço Diamante calculado.")
         if not ok.all():
             st.warning(f"{int((~ok).sum())} produtos sem cálculo: confira os dados de origem. O valor calculado permanece em branco.")
             with st.expander("Conferir produtos sem cálculo"):
                 st.dataframe(pd.concat([df.loc[~ok, [HEADERS[0], HEADERS[1], HEADERS[2], HEADERS[13], HEADERS[19]]], calculado.loc[~ok]], axis=1), hide_index=True, use_container_width=True)
-        with st.expander("Conferir regras comerciais"):
-            st.table(pd.DataFrame([
-                {"Segmento": "Elétrico", "Origem": "Nacional", "Descontos sucessivos (%)": "10 + 4 + 10 + 5 + 5 + 6 + 11,83"},
-                {"Segmento": "Elétrico", "Origem": "Importado", "Descontos sucessivos (%)": "10 + 4 + 10 + 5 + 5 + 6 + 14,58"},
-                {"Segmento": "Mecânico", "Origem": "Nacional", "Descontos sucessivos (%)": "10 + 4 + 10 + 5 + 11,83"},
-                {"Segmento": "Mecânico", "Origem": "Importado", "Descontos sucessivos (%)": "10 + 4 + 10 + 5 + 14,58"},
-            ]))
     modo = st.radio("Formato de exportação", ["Completo (todos os dados)", "Leve (16 colunas para PROCV)"], horizontal=True, key="zm_export_format")
     leve = modo.startswith("Leve")
     base_export = df.loc[:, HEADERS[:16]] if leve else df
@@ -349,7 +471,7 @@ def render_consolidacao_precos():
         base_export = pd.concat([base_export, calculado], axis=1)
         st.caption("Preço líquido Diamante: coluna Q (índice PROCV 17 por EDI) na exportação leve; na completa, os campos calculados são acrescentados ao final.")
     if leve or aplicar:
-        cache_key = (result[4], leve, aplicar)
+        cache_key = (result[4], leve, aplicar, tuple(factors.items()) if aplicar else ())
         cache = st.session_state.get("zm_export_variant")
         if cache is None or cache[0] != cache_key:
             cache = (cache_key, excel_bytes(base_export))
