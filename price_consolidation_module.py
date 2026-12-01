@@ -143,7 +143,14 @@ def consolidate(uploads):
                             header = row_no
                             break
                     if header is None:
-                        notes.append(f"{name} / {sheet.title}: sem cabeçalho EDI + NFE + preço unitário; não importada.")
+                        # Abas auxiliares ocultas (ex.: controle de redução de preço
+                        # da tabela 693) não são listas de preços. Não ignoramos
+                        # abas ocultas que possuam um cabeçalho válido.
+                        if sheet.sheet_state in ("hidden", "veryHidden"):
+                            report.append({"Arquivo": name, "Aba": sheet.title, "Produtos": 0,
+                                           "Situação": "Aba auxiliar oculta sem cabeçalho de preços (não consolidada)"})
+                        else:
+                            notes.append(f"{name} / {sheet.title}: sem cabeçalho EDI + NFE + preço unitário; não importada.")
                         continue
                     mapping = {}
                     used = set()
@@ -189,7 +196,7 @@ def consolidate(uploads):
                         records.append(record)
                     added = len(records) - start_count
                     count += added
-                    report.append({"Arquivo": name, "Aba": sheet.title, "Produtos": added})
+                    report.append({"Arquivo": name, "Aba": sheet.title, "Produtos": added, "Situação": "Importada"})
             finally:
                 book.close()
         if count == 0:
