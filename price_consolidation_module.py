@@ -1,5 +1,6 @@
 """Consolidação de listas ZM para consultas exatas no Excel."""
 import io
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 import unicodedata
 import zipfile
@@ -236,7 +237,7 @@ def excel_bytes(df):
                 cell = WriteOnlyCell(ws, value=value)
                 cell.data_type = "s"
                 cells.append(cell)
-            elif j in (3, 10):
+            elif j in (3, 10) or df.columns[j-1] == "Preço líquido Diamante (R$)":
                 cell = WriteOnlyCell(ws, value=value)
                 cell.number_format = "#,##0.00######"
                 cells.append(cell)
@@ -252,6 +253,47 @@ def excel_bytes(df):
     return out.getvalue()
 
 
+# Política Comercial ZM — Cliente Diamante (percentuais informados pelo usuário).
+DIAMANTE_DESCONTOS = {
+    "eletrico": (10, 4, 10, 5, 5, 6),
+    "mecanico": (10, 4, 10, 5),
+}
+DIAMANTE_DIF = {"nacional": Decimal("11.83"), "importado": Decimal("14.58")}
+DIAMANTE_FIELDS = ["Preço líquido Diamante (R$)", "Desconto efetivo Diamante (%)",
+                   "Multiplicador Diamante", "Segmento Diamante", "Situação Diamante"]
+
+
+def calcular_diamante(df):
+    """Aplica a política sucessiva sobre C, nunca sobre o líquido original J."""
+    rows = []
+    for segment, origin, price in df[[HEADERS[19], HEADERS[13], HEADERS[2]]].itertuples(index=False, name=None):
+        seg = norm(segment)
+        ori = {"nac": "nacional", "nacional": "nacional",
+               "imp": "importado", "importado": "importado"}.get(norm(origin))
+        segment_label = {"eletrico": "Elétrico", "mecanico": "Mecânico"}.get(seg)
+        result = [None, None, None, segment_label, None]
+        if seg not in DIAMANTE_DESCONTOS or ori is None:
+            result[4] = "Conferir segmento/origem"
+        else:
+            try:
+                # Os preços da consolidação são números; aceita também texto
+                # decimal inequívoco, sem interpretar separadores de milhar.
+                p = Decimal(str(price).strip().replace(",", "."))
+                if not p.is_finite() or p <= 0:
+                    raise InvalidOperation
+            except (InvalidOperation, ValueError, TypeError):
+                result[4] = "Conferir preço unitário"
+            else:
+                factor = Decimal(1)
+                for d in (*DIAMANTE_DESCONTOS[seg], DIAMANTE_DIF[ori]):
+                    factor *= Decimal(1) - Decimal(d) / Decimal(100)
+                liquid = (p * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                result = [float(liquid), float((1-factor)*100), float(factor),
+                          segment_label, "Calculado"]
+        rows.append(result)
+    return pd.DataFrame(rows, columns=DIAMANTE_FIELDS, index=df.index, dtype=object)
+
+
 def render_consolidacao_precos():
     st.title("Consolidação de Preços")
     st.caption("ZM • Base única para PROCV por EDI ou NFE")
@@ -262,6 +304,7 @@ def render_consolidacao_precos():
     if st.button("Consolidar tabelas", type="primary", key="zm_consolidacao_run"):
         st.session_state.pop("zm_consolidacao_result", None)
         st.session_state.pop("zm_export_light", None)
+        st.session_state.pop("zm_export_variant", None)
         try:
             with st.spinner("Consolidando e conferindo as tabelas..."):
                 data = [(f.name, f.getvalue()) for f in uploads]
@@ -280,18 +323,43 @@ def render_consolidacao_precos():
     b.metric("Produtos", len(df))
     c.metric("EDI repetidos (códigos)", df.loc[edi, HEADERS[0]].nunique())
     d.metric("NFE repetidos (códigos)", df.loc[nfe, HEADERS[1]].nunique())
+    aplicar = st.checkbox("Aplicar Política Comercial ZM — Cliente Diamante", key="zm_diamante_ativo", value=False,
+                         help="Aplica todos os percentuais informados, inclusive DIF. ICMS, como descontos sucessivos sobre o preço unitário original.")
+    calculado = None
+    if aplicar:
+        st.caption("DIF. ICMS tratado como desconto sucessivo de 11,83% (nacional) ou 14,58% (importado). Sem acréscimo de IPI. O preço original e o líquido do fornecedor ficam intactos; arredondamento somente no preço final, a 2 casas decimais.")
+        calculado = calcular_diamante(df)
+        ok = calculado[DIAMANTE_FIELDS[-1]].eq("Calculado")
+        st.success(f"{int(ok.sum())} produtos com preço Diamante calculado.")
+        if not ok.all():
+            st.warning(f"{int((~ok).sum())} produtos sem cálculo: confira os dados de origem. O valor calculado permanece em branco.")
+            with st.expander("Conferir produtos sem cálculo"):
+                st.dataframe(pd.concat([df.loc[~ok, [HEADERS[0], HEADERS[1], HEADERS[2], HEADERS[13], HEADERS[19]]], calculado.loc[~ok]], axis=1), hide_index=True, use_container_width=True)
+        with st.expander("Conferir regras comerciais"):
+            st.table(pd.DataFrame([
+                {"Segmento": "Elétrico", "Origem": "Nacional", "Descontos sucessivos (%)": "10 + 4 + 10 + 5 + 5 + 6 + 11,83"},
+                {"Segmento": "Elétrico", "Origem": "Importado", "Descontos sucessivos (%)": "10 + 4 + 10 + 5 + 5 + 6 + 14,58"},
+                {"Segmento": "Mecânico", "Origem": "Nacional", "Descontos sucessivos (%)": "10 + 4 + 10 + 5 + 11,83"},
+                {"Segmento": "Mecânico", "Origem": "Importado", "Descontos sucessivos (%)": "10 + 4 + 10 + 5 + 14,58"},
+            ]))
     modo = st.radio("Formato de exportação", ["Completo (todos os dados)", "Leve (16 colunas para PROCV)"], horizontal=True, key="zm_export_format")
-    if modo.startswith("Leve"):
-        cache = st.session_state.get("zm_export_light")
-        if cache is None or cache[0] != result[4]:
-            cache = (result[4], excel_bytes(df.loc[:, HEADERS[:16]]))
-            st.session_state["zm_export_light"] = cache
+    leve = modo.startswith("Leve")
+    base_export = df.loc[:, HEADERS[:16]] if leve else df
+    if aplicar:
+        base_export = pd.concat([base_export, calculado], axis=1)
+        st.caption("Preço líquido Diamante: coluna Q (índice PROCV 17 por EDI) na exportação leve; na completa, os campos calculados são acrescentados ao final.")
+    if leve or aplicar:
+        cache_key = (result[4], leve, aplicar)
+        cache = st.session_state.get("zm_export_variant")
+        if cache is None or cache[0] != cache_key:
+            cache = (cache_key, excel_bytes(base_export))
+            st.session_state["zm_export_variant"] = cache
         export_data = cache[1]
-        export_name = "ZM_Base_PROCV_Leve.xlsx"
-        st.caption("Todos os produtos; somente A:P (EDI, NFE, preços, tributos, descrição e demais campos principais). As colunas posteriores ficam disponíveis na versão completa.")
     else:
         export_data = output
-        export_name = "ZM_Base_PROCV.xlsx"
+    if leve:
+        st.caption("Todos os produtos; A:P preservadas. Com Diamante ativo, os cinco campos calculados são acrescentados a partir de Q.")
+    export_name = "ZM_Base_PROCV" + ("_Leve" if leve else "") + ("_Diamante" if aplicar else "") + ".xlsx"
     st.download_button(f"Baixar Excel consolidado ({len(export_data)/1024:,.0f} KB)", export_data, file_name=export_name, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", key="zm_consolidacao_download")
     st.caption("A = EDI · B = NFE · C = preço unitário · D = IPI · E = ICMS. Alíquotas em pontos percentuais (17 = 17%). Preço líquido somente quando informado no arquivo.")
     if edi.any() or nfe.any():
@@ -305,11 +373,11 @@ def render_consolidacao_precos():
     with st.expander("Conferência por arquivo"):
         st.dataframe(report, hide_index=True, use_container_width=True)
     query = st.text_input("Buscar EDI, NFE ou descrição", key="zm_consolidacao_search")
-    preview = df
+    preview = pd.concat([df, calculado], axis=1) if aplicar else df
     if query.strip():
         mask = pd.Series(False, index=df.index)
         for col in (HEADERS[0], HEADERS[1], HEADERS[8]):
             mask |= df[col].astype(str).str.contains(query.strip(), case=False, regex=False, na=False)
-        preview = df[mask]
+        preview = preview[mask]
     st.dataframe(preview, hide_index=True, use_container_width=True)
     st.caption("Os arquivos originais não são modificados. A consolidação usa os valores salvos nas células, não recalcula fórmulas, e não importa imagens ou formatação original.")
