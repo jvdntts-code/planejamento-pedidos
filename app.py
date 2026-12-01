@@ -12,6 +12,7 @@ from sellout_module import render_sellout
 from pendencias_module import render_pendencias
 from orders_module import render_gestao_pedidos
 from tasks_module import render_tasks
+from price_consolidation_module import render_consolidacao_precos
 from auth_module import require_login, is_legacy_owner, render_sidebar_account_controls
 
 st.set_page_config(page_title="NEXO | by JVN", page_icon="◆", layout="wide")
@@ -97,6 +98,7 @@ MENU_ITEMS = [
     "Análise de Sell-out",
     "Análise de Pendências",
     "Gestão de Pedidos",
+    "Consolidação de Preços",
 ]
 if IS_ADMIN:
     MENU_ITEMS.append("Minhas Tarefas")
@@ -148,6 +150,10 @@ def render_inicio():
         (
             "Gestão de Pedidos", "Pedidos de fornecedores em PDF",
             "Pedidos registrados, fornecedores, recebimentos e histórico."
+        ),
+        (
+            "Consolidação de Preços", "Listas de preços ZM em Excel ou ZIP",
+            "Base única para PROCV por código EDI ou NFE, com conferência e exportação."
         ),
     ]
     for start in range(0, len(caminhos), 2):
@@ -201,6 +207,11 @@ if pagina == "Análise de Pendências":
 
 if pagina == "Gestão de Pedidos":
     render_gestao_pedidos()
+    render_sidebar_account_controls()
+    st.stop()
+
+if pagina == "Consolidação de Preços":
+    render_consolidacao_precos()
     render_sidebar_account_controls()
     st.stop()
 
