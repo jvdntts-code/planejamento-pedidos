@@ -9,7 +9,9 @@ from pathlib import PurePosixPath
 import pandas as pd
 import streamlit as st
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.styles import Font
+from openpyxl.writer.excel import ExcelWriter
 from openpyxl.utils import get_column_letter
 
 HEADERS = "Código EDI|Cód. NFE|Preço unitário (R$)|IPI (%)|ICMS (%)|NCM|CEST|Múltiplo|Descrição do produto|Preço líquido (R$)|Curva ABC|GTIN|CST (original)|Origem|PIS (%)|COFINS (%)|Descrição da linha|Cód. tabela|Grupo|Segmento|Cód. linha|Sub linha|Linha engenharia|Promoção|Tensão|Peso (g)|Dimensões da embalagem|Código equivalente|Número original|Aplicações|Referência Zen|Referência BZM|Tabela / versão|Linha de origem|Arquivo de origem".split("|")
@@ -202,36 +204,46 @@ def duplicate_mask(df, column):
     return df[column].map(present) & df[column].duplicated(keep=False)
 
 def excel_bytes(df):
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "BASE"
-    ws.append(list(df.columns))
-    for cell in ws[1]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="24384C")
-        cell.alignment = Alignment(wrap_text=True, vertical="center")
-    ws.row_dimensions[1].height = 30
-    for r, row in enumerate(df.itertuples(index=False, name=None), 2):
+    """XLSX compacto, sem alterar valores nem índices das colunas."""
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet("BASE")
+    ws.freeze_panes = "C2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(df.columns))}{len(df)+1}"
+    for j in range(1, len(df.columns)+1):
+        ws.column_dimensions[get_column_letter(j)].width = 38 if j == 9 else 18
+    header = []
+    bold = Font(bold=True)
+    for name in df.columns:
+        cell = WriteOnlyCell(ws, value=str(name))
+        cell.data_type = "s"
+        cell.font = bold
+        header.append(cell)
+    ws.append(header)
+    for row in df.itertuples(index=False, name=None):
+        cells = []
         for j, value in enumerate(row, 1):
             if value is None or pd.isna(value):
+                cells.append(None)
                 continue
-            cell = ws.cell(r, j, value)
             if isinstance(value, str):
-                # Strings literais, inclusive textos iniciados por '='.
+                cell = WriteOnlyCell(ws, value=value)
                 cell.data_type = "s"
-                if j in (1, 2, 6, 7, 12):
-                    cell.number_format = "@"
+                cells.append(cell)
             elif j in (3, 10):
+                cell = WriteOnlyCell(ws, value=value)
                 cell.number_format = "#,##0.00######"
-            elif j in (4, 5, 15, 16):
-                cell.number_format = "0.00##"
-    ws.freeze_panes = "C2"
-    ws.auto_filter.ref = ws.dimensions
-    for j in range(1, len(df.columns)+1):
-        ws.column_dimensions[get_column_letter(j)].width = 42 if j in (9, 28, 29, 30, 33, 35) else 18
+                cells.append(cell)
+            else:
+                cells.append(value)
+        ws.append(cells)
     out = io.BytesIO()
-    wb.save(out)
+    archive = zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9, allowZip64=True)
+    try:
+        ExcelWriter(wb, archive).save()
+    finally:
+        archive.close()
     return out.getvalue()
+
 
 def render_consolidacao_precos():
     st.title("Consolidação de Preços")
@@ -242,6 +254,7 @@ def render_consolidacao_precos():
         return
     if st.button("Consolidar tabelas", type="primary", key="zm_consolidacao_run"):
         st.session_state.pop("zm_consolidacao_result", None)
+        st.session_state.pop("zm_export_light", None)
         try:
             with st.spinner("Consolidando e conferindo as tabelas..."):
                 data = [(f.name, f.getvalue()) for f in uploads]
@@ -260,7 +273,19 @@ def render_consolidacao_precos():
     b.metric("Produtos", len(df))
     c.metric("EDI repetidos (códigos)", df.loc[edi, HEADERS[0]].nunique())
     d.metric("NFE repetidos (códigos)", df.loc[nfe, HEADERS[1]].nunique())
-    st.download_button("Baixar Excel consolidado", output, file_name="ZM_Base_PROCV.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", key="zm_consolidacao_download")
+    modo = st.radio("Formato de exportação", ["Completo (todos os dados)", "Leve (16 colunas para PROCV)"], horizontal=True, key="zm_export_format")
+    if modo.startswith("Leve"):
+        cache = st.session_state.get("zm_export_light")
+        if cache is None or cache[0] != result[4]:
+            cache = (result[4], excel_bytes(df.loc[:, HEADERS[:16]]))
+            st.session_state["zm_export_light"] = cache
+        export_data = cache[1]
+        export_name = "ZM_Base_PROCV_Leve.xlsx"
+        st.caption("Todos os produtos; somente A:P (EDI, NFE, preços, tributos, descrição e demais campos principais). As colunas posteriores ficam disponíveis na versão completa.")
+    else:
+        export_data = output
+        export_name = "ZM_Base_PROCV.xlsx"
+    st.download_button(f"Baixar Excel consolidado ({len(export_data)/1024:,.0f} KB)", export_data, file_name=export_name, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", key="zm_consolidacao_download")
     st.caption("A = EDI · B = NFE · C = preço unitário · D = IPI · E = ICMS. Alíquotas em pontos percentuais (17 = 17%). Preço líquido somente quando informado no arquivo.")
     if edi.any() or nfe.any():
         st.warning("Há códigos repetidos. O PROCV retorna a primeira ocorrência; confira a duplicidade antes de atualizar o ERP.")
