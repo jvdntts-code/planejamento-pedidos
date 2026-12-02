@@ -5,7 +5,6 @@ import streamlit as st
 
 
 def render_projection(products, period_days, classify_coverage, criteria):
-    st.markdown("### Projeção de estoque por data")
     st.caption("Estimativa baseada no estoque atual e na média de vendas do período analisado. A data-base é hoje.")
     target = st.date_input("Projetar estoque para", value=date.today() + timedelta(days=90),
                            min_value=date.today(), format="DD/MM/YYYY", key="projection_target")
