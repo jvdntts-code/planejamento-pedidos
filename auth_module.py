@@ -668,8 +668,7 @@ def _render_admin_sidebar():
     if not usernames:
         return
 
-    st.sidebar.markdown("---")
-    with st.sidebar.expander("Gerenciar usuários", expanded=False):
+    with st.expander("Gerenciar usuários", expanded=False):
         selected = st.selectbox(
             "Conta",
             options=usernames,
@@ -1032,18 +1031,19 @@ def render_sidebar_account_controls():
         '<div class="nexo-sidebar-spacer"></div>',
         unsafe_allow_html=True,
     )
+    # Keep a newly issued recovery code visible until acknowledged.
     _render_recovery_notice()
 
-    st.sidebar.markdown(
-        f'<div class="nexo-sidebar-account">{name}</div>',
-        unsafe_allow_html=True,
-    )
-    _render_admin_sidebar()
-
-    if st.sidebar.button(
-        "Sair",
-        key="nexo_logout",
-        use_container_width=True,
-    ):
-        _clear_session()
-        st.rerun()
+    with st.sidebar.popover("Minha conta", use_container_width=True):
+        st.write(name)
+        if username != name:
+            st.caption(username)
+        _render_admin_sidebar()
+        st.caption("Interface 2.3")
+        if st.button(
+            "Sair",
+            key="nexo_logout",
+            use_container_width=True,
+        ):
+            _clear_session()
+            st.rerun()
