@@ -611,7 +611,8 @@ def render_tasks():
         with st.expander(f"Lembretes e atrasos ({active_count})", expanded=False):
             _render_active_reminders(tasks, now)
 
-    with st.expander("Adicionar tarefa rápida", expanded=False):
+    quick_col, detail_col, task_space = st.columns([1.25,1.5,2], gap="small")
+    with quick_col.popover("Adicionar tarefa rápida", use_container_width=True):
         with st.form("quick_task", clear_on_submit=True):
             quick_title = st.text_input("O que precisa fazer?", key="quick_title")
             q1, q2, q3 = st.columns(3)
@@ -634,7 +635,7 @@ def render_tasks():
                 _persist(tasks, "Tarefa adicionada e salva.")
                 st.rerun()
 
-    with st.expander("Nova tarefa com detalhes e checklist", expanded=False):
+    with detail_col.popover("Nova tarefa com detalhes", use_container_width=True):
         with st.form("new_task_form", clear_on_submit=True):
             title = st.text_input(
                 "Título da tarefa",
@@ -743,9 +744,11 @@ def render_tasks():
         placeholder="Todas",
     )
 
-    search = st.text_input("Buscar tarefa", placeholder="Título, observação ou item do checklist", key="tasks_search")
+    search_col, sort_col = st.columns([3,1], gap="small")
+    search = search_col.text_input("Buscar tarefa", placeholder="Título, observação ou item do checklist", key="tasks_search")
+    with sort_col:
+        sort_order = st.selectbox("Ordenar por", ["Horário / prazo", "Prioridade", "Situação"], key="tasks_sort")
     selected_day = st.date_input("Dia da agenda", value=today, key="tasks_selected_day") if view == "Data específica" else today
-    sort_order = st.selectbox("Ordenar por", ["Horário / prazo", "Prioridade", "Situação"], key="tasks_sort")
 
     filtered = []
     for task in tasks:
