@@ -423,11 +423,18 @@ def calcular_diamante(df, factors):
 def render_consolidacao_precos():
     st.title("Consolidação de Preços")
     st.caption("ZM • Base única para PROCV por EDI ou NFE")
-    st.info("Envie as listas vigentes da ZM em Excel ou o ZIP original. O NEXO reconhece os cabeçalhos e reúne os produtos sem excluir códigos repetidos.")
-    uploads = st.file_uploader("Listas de preços da ZM", type=["xlsx", "xlsm", "zip"], accept_multiple_files=True, key="zm_consolidacao_upload")
+    import_col, action_col, status_col = st.columns([1.5,1.5,3])
+    with import_col:
+        with st.popover("Importar listas ZM", use_container_width=True):
+            uploads = st.file_uploader("Excel ou ZIP", type=["xlsx", "xlsm", "zip"], accept_multiple_files=True, key="zm_consolidacao_upload")
+            st.caption("Todos os códigos são mantidos, inclusive repetidos.")
+    with action_col:
+        execute = st.button("Consolidar tabelas", type="primary", key="zm_consolidacao_run", use_container_width=True, disabled=not uploads)
+    with status_col:
+        st.caption(f"{len(uploads)} arquivo(s) selecionado(s)" if uploads else "Selecione as listas vigentes ou o ZIP.")
     if not uploads:
         return
-    if st.button("Consolidar tabelas", type="primary", key="zm_consolidacao_run"):
+    if execute:
         st.session_state.pop("zm_consolidacao_result", None)
         st.session_state.pop("zm_export_light", None)
         st.session_state.pop("zm_export_variant", None)
