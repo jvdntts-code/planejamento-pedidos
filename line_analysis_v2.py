@@ -1965,8 +1965,8 @@ def render_analise_linha():
         "e produtos parados — direto do relatório bruto do sistema."
     )
 
-    # Importação compacta na barra lateral: mantém o dashboard livre para análise.
-    with st.popover("Importar relatórios da linha"):
+    line_import, line_config, line_brand = st.columns([1.2,1.2,2], gap="small")
+    with line_import.popover("Importar relatórios", use_container_width=True):
         uploaded = st.file_uploader(
             "Lista de Produtos por Marca",
             type=["xlsx", "xlsm", "xls", "csv"],
@@ -2072,7 +2072,7 @@ def render_analise_linha():
                 "Os indicadores abaixo abrangem toda a Lista de Produtos por Marca."
             )
     else:
-        with st.sidebar:
+        with line_brand:
             analysis_name = st.text_input(
                 "Marca da análise (não consta nos arquivos)",
                 value="",
@@ -2164,9 +2164,7 @@ def render_analise_linha():
         for name, key in widget_keys.items():
             st.session_state[key] = DEFAULT_CRITERIA[name]
 
-    with st.sidebar:
-        st.markdown("---")
-        st.subheader("Critérios da análise")
+    with line_config.popover("Critérios da análise", use_container_width=True):
         st.caption("Configure aqui a Curva ABC e os dias de cobertura. Alterações válidas recalculam a análise automaticamente.")
 
         st.markdown("**Curva ABC**")
@@ -2201,7 +2199,7 @@ def render_analise_linha():
         )
         st.caption("Curva C = acima do limite da Curva B.")
 
-        with st.expander("Curva A — situação por dias", expanded=True):
+        with st.expander("Curva A — situação por dias", expanded=False):
             st.number_input(
                 "RUPTURA: abaixo de (dias)",
                 min_value=0,
@@ -2344,7 +2342,7 @@ def render_analise_linha():
 
     st.caption(
         f"Período: {period_days} dias · Curva A até {criteria['abc_a']:.0f}% · "
-        f"Curva B até {criteria['abc_b']:.0f}% · Critérios ajustáveis no menu lateral."
+        f"Curva B até {criteria['abc_b']:.0f}% · Critérios ajustáveis no botão acima."
     )
 
     products, summary = build_line_analysis(base, period_days, criteria, long_days)
