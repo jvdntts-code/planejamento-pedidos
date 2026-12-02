@@ -77,7 +77,8 @@ if pagina == "Minhas Tarefas" and IS_ADMIN:
     st.stop()
 
 st.title("Planejamento Inteligente de Pedido")
-st.caption("NEXO | Gestão • Planejamento • Inteligência")
+st.caption("Reposição, cobertura e negociação de compras.")
+plan_import, plan_config, plan_manual, plan_pending = st.columns([1.2,1.2,1.2,1.2], gap="small")
 
 REPORT_BRANCHES = ["M1","M6","M11","M12","M13","M21","M22","M23","M25","M26","M27","M28","M29","M31","M32","M33","M35","M39","M40","M56","M57"]
 MANUAL_ORDER_BRANCHES = ["M10","M24","M38","M41","M45"]
@@ -378,8 +379,8 @@ def parse_pend(df):
     )
 
 
-with st.sidebar:
-    st.header('Configuração do pedido')
+with plan_config.popover('Configurar pedido', use_container_width=True):
+    st.caption('Ajuste os critérios de compra e simulações.')
 
     bloquear_filial_abastecida = st.checkbox(
         'Não pedir para filial abastecida pelo mínimo cadastrado',
@@ -616,7 +617,7 @@ with st.sidebar:
 
 render_sidebar_account_controls()
 
-with st.popover("Importar relatório do pedido"):
+with plan_import.popover("Importar relatório", use_container_width=True):
     main = st.file_uploader(
         "Relatório de análise parcial do pedido",
         type=["xlsx", "xls", "csv"],
@@ -662,9 +663,9 @@ if missing:
 base = standardize(raw)
 base = base[base['codigo'].ne('') & base['codigo'].ne('nan')].reset_index(drop=True)
 
-st.success(f'Relatório reconhecido: {len(base)} produtos.')
+st.caption(f'✓ Relatório reconhecido · {len(base)} produtos')
 
-with st.sidebar.popover('Dados manuais de filiais · opcional', use_container_width=True):
+with plan_manual.popover('Dados manuais', use_container_width=True):
     st.caption('M10, M24, M38, M41 e M45 são manuais. M14 a M19 também podem ter necessidade de compra calculada pelos dados manuais e sempre continuam na análise do mínimo da M20.')
     manual_up = st.file_uploader('Importar dados manuais', type=['xlsx','xls','csv'], key='manual')
     st.download_button(
@@ -674,7 +675,7 @@ with st.sidebar.popover('Dados manuais de filiais · opcional', use_container_wi
         mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
 
-with st.sidebar.popover('Pendências para abater · opcional', use_container_width=True):
+with plan_pending.popover('Abater pendências', use_container_width=True):
     if abater_pendencia:
         st.caption(
             'Importe uma planilha com as colunas **codigo**, **referencia** e **qtd pendente**. '
