@@ -84,6 +84,35 @@ hr {margin:.65rem 0; opacity:.45;}
 .nexo-home-description {font-size:.78rem; opacity:.73; line-height:1.45; margin:.25rem 0 .15rem;}
 .nexo-home-import {font-size:.68rem; opacity:.65; margin-top:.2rem;}
 .nexo-module-caption {font-size:.7rem; color:#64748b; font-weight:550; letter-spacing:.02em;}
+/* Native navigation rows: predictable spacing and left alignment. */
+[data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] [role="radiogroup"] {
+    display:flex; flex-direction:column; gap:2px !important; align-items:stretch;
+}
+[data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] label {
+    display:flex !important; align-items:center; justify-content:flex-start !important;
+    width:100%; box-sizing:border-box; margin:0 !important;
+    padding:5px 9px !important; min-height:30px; border-radius:6px;
+}
+[data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] label:has(input:checked) {
+    background:#2563eb; color:#fff;
+}
+[data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] label:has(input:checked) p {color:#fff;}
+[data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] label:hover {background-color:rgba(148,163,184,.17);}
+[data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] label:has(input:checked):hover {background:#2563eb;}
+[data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] label p {
+    font-size:.82rem; text-align:left; margin:0; line-height:1.3;
+}
+[data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] [data-testid="stWidgetLabel"] {display:none;}
+[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {padding-top:.25rem !important;}
+.nexo-nav-group {padding:.4rem .55rem .05rem;}
+/* Keep drag/drop, upload buttons and file removal accessible. */
+[data-testid="stFileUploaderDropzone"] {padding:.35rem .5rem !important; min-height:0 !important;}
+[data-testid="stFileUploaderDropzone"] [data-testid="stFileUploaderDropzoneInstructions"] {
+    font-size:.74rem;
+}
+[data-testid="stFileUploader"] [data-testid="stWidgetLabel"] p {font-size:.8rem;}
+[data-testid="stPopover"] button {min-height:2.1rem; border-radius:7px;}
+
 @media (max-width: 768px) {
     .block-container {padding:1rem .8rem 2rem;}
     .nexo-hero h1 {font-size:1.65rem;}
@@ -137,13 +166,23 @@ def render_navigation(is_admin):
         <div class="nexo-subtitle">Inteligência em compras</div></div></div>
     </div>
     """, unsafe_allow_html=True)
+    # Native radios keep left alignment and keyboard navigation independently of
+    # button DOM changes across Streamlit releases. One active group at a time.
     for gi,(group,items) in enumerate(groups):
-        if gi != 0:
+        names=[item[0] for item in items]
+        labels={item[0]:f"{item[2]}  {item[1]}" for item in items}
+        key=f"nexo_group_choice_{gi}"
+        current=page if page in names else None
+        if st.session_state.get(key)!=current:
+            st.session_state[key]=current
+        if gi:
             st.sidebar.markdown(f'<div class="nexo-nav-group">{group}</div>',unsafe_allow_html=True)
-        for ii,(name,label,icon,_,_) in enumerate(items):
-            st.sidebar.button(f"{icon}  {label}", key=f"nexo_nav_{gi}_{ii}",
-                type="primary" if page==name else "secondary", use_container_width=True,
-                on_click=navigate,args=(name,))
+        def select_group(widget_key=key):
+            selected=st.session_state.get(widget_key)
+            if selected:
+                navigate(selected)
+        st.sidebar.radio(group, names, index=None, format_func=lambda name, labels=labels:labels[name],
+                         label_visibility="collapsed", key=key, on_change=select_group)
     return page
 
 def render_home(is_admin):
