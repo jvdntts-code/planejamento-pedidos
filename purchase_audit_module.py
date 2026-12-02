@@ -349,26 +349,53 @@ def same_unit(p, n):
     return bool(a and b and units.get(a,a)==units.get(b,b))
 
 
-def suggested_links(order, invoice):
-    candidates = {i: invoice_candidates(row, invoice) for i,row in order.iterrows()}
-    exact_counts = {}
-    for exact,_ in candidates.values():
-        if len(exact)==1:
-            exact_counts[exact[0]] = exact_counts.get(exact[0],0)+1
-    auto = {i:ex[0] for i,(ex,_) in candidates.items() if len(ex)==1 and exact_counts[ex[0]]==1}
-    used = set(auto.values())
-    suggestions = {}
+def _side(ref, desc, fortluz=False):
+    ref=norm(text_value(ref))
+    words=norm(text_value(desc))
+    # Referências comerciais LD/LE e abreviações específicas da Fortluz.
+    right=ref.endswith("LD") or "LADODIR" in words
+    left=ref.endswith("LE") or "LADOESQ" in words
+    if fortluz:
+        right=right or ref.endswith("DSL")
+        left=left or ref.endswith("ESL")
+    return "D" if right and not left else "E" if left and not right else ""
+
+
+def suggested_links(order, invoice, fortluz=False):
+    candidates = {}
+    for i,row in order.iterrows():
+        exact, probable=invoice_candidates(row,invoice)
+        side=_side(row["ref"],row["desc"],fortluz)
+        def nf_side(j):
+            n=invoice.loc[j]
+            tokens=re.findall(r"[A-Za-z0-9]+(?:[/.-][A-Za-z0-9]+)*",text_value(n["desc"]))
+            sides={_side(t,n["desc"],fortluz) for t in tokens}
+            sides.discard("")
+            return next(iter(sides)) if len(sides)==1 else ""
+        if side:
+            exact=[j for j in exact if nf_side(j) in ("",side)]
+            probable=[j for j in probable if nf_side(j) in ("",side)]
+            same=[j for j in probable if nf_side(j)==side]
+            if same:
+                probable=same
+        candidates[i]=(exact,probable)
+    exact_counts={}
+    for ex,_ in candidates.values():
+        for j in ex:
+            exact_counts[j]=exact_counts.get(j,0)+1
+    auto={i:ex[0] for i,(ex,_) in candidates.items() if len(ex)==1 and exact_counts[ex[0]]==1}
+    used=set(auto.values())
+    suggestions={}
     for i,(ex,pr) in candidates.items():
         if i in auto:
             continue
-        remaining = [j for j in (ex or pr) if j not in used]
+        remaining=[j for j in (ex or pr) if j not in used]
         if len(remaining)==1:
             suggestions[i]=remaining[0]
-    counts = {}
+    counts={}
     for j in suggestions.values():
         counts[j]=counts.get(j,0)+1
-    suggestions = {i:j for i,j in suggestions.items() if counts[j]==1}
-    return auto,suggestions
+    return auto,{i:j for i,j in suggestions.items() if counts[j]==1}
 
 
 def attendance(order, invoice, mapping, absent, pending):
@@ -433,16 +460,30 @@ def render_auditoria_compras():
         return
     _,order,quote,invoice,pm,nm,notes=result
     run=st.session_state.get("aud_run_id",0)
-    auto,suggestions=suggested_links(order,invoice)
+    pc={norm(x) for x in pm["CNPJs"] if x}
+    nc={norm(x) for x in nm["CNPJs"] if x}
+    fortluz="25661463000125" in pc & nc
+    auto,suggestions=suggested_links(order,invoice,fortluz=fortluz)
     confirmed=st.session_state.get("aud_confirmed_links")
     if not confirmed or confirmed[0]!=signature or confirmed[1]!=run:
-        confirmed=(signature,run,auto.copy(),set())
+        confirmed=(signature,run,auto.copy(),set(),set())
     mapping=confirmed[2].copy()
     absent=set(confirmed[3])
     pending=set(order.index)-set(mapping)-absent
-    pc={norm(x) for x in pm["CNPJs"] if x}
-    nc={norm(x) for x in nm["CNPJs"] if x}
+    rejected=set(confirmed[4]) if len(confirmed)>4 else set()
     document_warning=not pc or not nc or len(pc&nc)<2
+    # Previsão separada dos vínculos confirmados, sem reutilizar linhas.
+    provisional={i:j for i,j in suggestions.items() if i in pending and i not in rejected and j not in mapping.values()}
+    if document_warning:
+        provisional={}
+    preview_mapping={**mapping,**provisional}
+    preview_pending=pending-set(provisional)
+    # Só sugerir ausência quando todas as linhas da NF já estiverem vinculadas.
+    inferred_absent=set()
+    if not document_warning and len(set(preview_mapping.values()))==len(invoice):
+        inferred_absent=preview_pending-rejected
+    preview_absent=absent|inferred_absent
+    preview_pending-=inferred_absent
     st.divider()
     st.markdown(f"### Pedido {pm['Número'] or '—'}  ·  NF {nm['Número'] or '—'}")
     a,b,c=st.columns(3)
@@ -453,7 +494,11 @@ def render_auditoria_compras():
     if document_warning:
         st.warning("CNPJs do pedido e da NF não puderam ser conciliados. Confira se os documentos pertencem à mesma compra.")
     st.subheader("Atendimento do pedido")
-    att=attendance(order,invoice,mapping,absent,pending)
+    att=attendance(order,invoice,preview_mapping,preview_absent,preview_pending)
+    att["Vínculo NF"]=["Ausência estimada" if i in inferred_absent else "Provável" if i in provisional else "A revisar" if i in preview_pending else "Confirmado" if i in absent or i not in auto or mapping.get(i)!=auto.get(i) else "Referência exata" for i in order.index]
+    estimated=bool(provisional or inferred_absent)
+    if estimated:
+        st.caption(f"Estimativa com {len(provisional)} equivalência(s) provável(is) e {len(inferred_absent)} ausência(s) estimada(s). Revise apenas se necessário; confirmação em lote disponível abaixo.")
     review=att["Status"].str.contains("revisar")
     full=att["Status"].isin(["Integral","Excesso"])
     partial=att["Status"].eq("Parcial")
@@ -465,20 +510,20 @@ def render_auditoria_compras():
     pct_units=100*covered/requested if requested>0 else 0
     a,b=st.columns(2)
     with a:
-        st.metric("Itens integralmente atendidos",f"{pct_items:.1f}%",help="Linhas do pedido com quantidade faturada igual ou superior à solicitada. Excesso não compensa outras faltas.")
+        st.metric("Itens integralmente atendidos"+(" (estim.)" if estimated else ""),f"{pct_items:.2f}%",help="Linhas do pedido com quantidade faturada igual ou superior à solicitada. Excesso não compensa outras faltas.")
         st.progress(min(1.0,max(0.0,pct_items/100)))
         st.caption(f"{int(full.sum())} de {len(att)} itens")
     with b:
-        st.metric("Quantidade atendida",f"{pct_units:.1f}%",help="Soma do menor valor entre quantidade solicitada e faturada por item, dividida pela quantidade solicitada.")
+        st.metric("Quantidade atendida"+(" (estim.)" if estimated else ""),f"{pct_units:.2f}%",help="Soma do menor valor entre quantidade solicitada e faturada por item, dividida pela quantidade solicitada.")
         st.progress(min(1.0,max(0.0,pct_units/100)))
         st.caption(f"{br_qty(covered)} de {br_qty(requested)} unidades solicitadas")
     a,b,c,d=st.columns(4)
     a.metric("Parcialmente atendidos",int(partial.sum()))
     b.metric("Não faturados",int(missing.sum()))
     c.metric("Com excesso",int(over.sum()))
-    d.metric("A revisar",int(review.sum()))
+    d.metric("Vínculos a confirmar",len(pending))
     if review.any():
-        st.info("Indicadores provisórios: itens a revisar entram no total solicitado, mas não são classificados como falta nem contam como atendidos até a confirmação.")
+        st.info("Itens sem correspondência ou unidade comparável permanecem fora da quantidade atendida; o percentual ainda não é definitivo.")
     st.caption(f"Saldo não atendido já identificado: {br_qty(att['Saldo não atendido'].sum())} un. · Excesso identificado: {br_qty(att['Excesso'].sum())} un. · Não representa conferência física.")
     # Revisão em lote; correspondências exatas não exigem confirmação individual.
     labels={j:f"{j+1} · {text_value(row['code'])} | {text_value(row['desc'])}" for j,row in invoice.iterrows()}
@@ -495,7 +540,7 @@ def render_auditoria_compras():
             initial=[]
             for i in indices:
                 row=order.loc[i]
-                chosen=absent_label if i in absent else labels.get(mapping.get(i),labels.get(suggestions.get(i),none_label))
+                chosen=absent_label if i in absent or i in inferred_absent else labels.get(mapping.get(i),labels.get(provisional.get(i),none_label))
                 initial.append({"Linha":i,"Código ERP":row["code"],"Referência":row["ref"],"Descrição":row["desc"],
                                 "Qtd pedido":row["qty"],"Produto da NF":chosen})
             editor=st.data_editor(pd.DataFrame(initial),hide_index=True,use_container_width=True,
@@ -506,39 +551,45 @@ def render_auditoria_compras():
             if st.button("Confirmar vínculos revisados",key=f"aud_apply_{run}_{show_all}"):
                 newmap=mapping.copy()
                 newabsent=absent.copy()
+                newrejected=rejected.copy()
                 for row in editor.to_dict("records"):
                     i=row["Linha"]
                     choice=row["Produto da NF"]
                     newmap.pop(i,None)
                     newabsent.discard(i)
+                    newrejected.discard(i)
                     if choice==absent_label: newabsent.add(i)
                     elif choice in reverse: newmap[i]=reverse[choice]
+                    else: newrejected.add(i)
                 if len(set(newmap.values()))!=len(newmap):
                     st.error("Uma linha da NF foi atribuída a mais de um produto. Corrija os vínculos.")
                 else:
-                    st.session_state["aud_confirmed_links"]=(signature,run,newmap,newabsent)
+                    st.session_state["aud_confirmed_links"]=(signature,run,newmap,newabsent,newrejected)
                     st.rerun()
-    # Nunca incluir uma sugestão não confirmada no impacto financeiro.
-    safe_mapping={i:j for i,j in mapping.items() if not review.loc[i]}
+    # Valores estimados são explicitamente identificados no painel e na exportação.
+    safe_mapping={i:j for i,j in preview_mapping.items() if not review.loc[i]}
     report,qextra=audit(order,quote,invoice,safe_mapping,tolerance,quote_qty)
     report.loc[:len(att)-1,"Atendimento"]=att["Status"].values
     report.loc[:len(att)-1,"Saldo não atendido"]=att["Saldo não atendido"].values
     report.loc[:len(att)-1,"Excesso"]=att["Excesso"].values
     report.loc[:len(att)-1,"Atendimento (%)"]=att["Atendimento (%)"].values
-    for i in absent:
+    report.loc[:len(att)-1,"Vínculo NF"]=att["Vínculo NF"].values
+    for i in preview_absent:
         report.loc[i,"Qtd NF"]=0
         report.loc[i,"Dif. qtd NF"]=-order.loc[i,"qty"]
-        report.loc[i,"Situação"]=str(report.loc[i,"Situação"]).replace("Sem vínculo NF / não faturado a confirmar","Não faturado (confirmado)")
+        report.loc[i,"Situação"]=str(report.loc[i,"Situação"]).replace("Sem vínculo NF / não faturado a confirmar","Não faturado (estimado)" if i in inferred_absent else "Não faturado (confirmado)")
     # Para itens vinculados mas com unidade incompatível, não apresente o cálculo como verificado.
-    for i in set(mapping)-set(safe_mapping):
+    for i in set(preview_mapping)-set(safe_mapping):
         report.loc[i,"Situação"]="Unidade/quantidade a revisar; impacto não calculado"
     st.divider()
     st.subheader("Central de divergências")
-    price_cols=["Código ERP","Referência","Unitário pedido líquido","Unitário cotação","Unitário NF","Dif. NF x pedido","Dif. NF x cotação","Impacto preço NF x pedido"]
+    if estimated:
+        st.caption("Apontamentos e valores incluem correspondências prováveis; confirme os vínculos antes de usar como auditoria definitiva.")
+    price_cols=["Código ERP","Referência","Unitário pedido líquido","Unitário cotação","Unitário NF","Dif. NF x pedido","Dif. NF x cotação","Impacto preço NF x pedido","Vínculo NF"]
     price_flags=report["Situação"].str.contains("Preço ",regex=False,na=False)
     fiscal_flags=report["Situação"].str.contains(r"IPI |ICMS |NCM ",regex=True,na=False)
     tabs=st.tabs([f"Não atendidos ({int((partial|missing).sum())})",f"Excessos ({int(over.sum())})",f"Preços ({int(price_flags.sum())})",f"Fiscal ({int(fiscal_flags.sum())})","Outros","Todos os itens"])
-    cols=["Código ERP","Referência","Descrição","Solicitado","Faturado","Saldo não atendido","Excesso","Atendimento (%)","Status"]
+    cols=["Código ERP","Referência","Descrição","Solicitado","Faturado","Saldo não atendido","Excesso","Atendimento (%)","Status","Vínculo NF"]
     def display(df,empty):
         if df.empty: st.caption(empty)
         else: st.dataframe(df,hide_index=True,use_container_width=True)
@@ -547,12 +598,12 @@ def render_auditoria_compras():
         if review.any(): st.caption(f"{int(review.sum())} itens ainda precisam de revisão; não foram classificados como falta.")
     with tabs[1]:
         display(att.loc[over,cols],"Nenhum excesso identificado nos vínculos confirmados.")
-        extra_nf=invoice.loc[~invoice.index.isin(mapping.values())]
+        extra_nf=invoice.loc[~invoice.index.isin(preview_mapping.values())]
         if not extra_nf.empty:
             with st.expander("Itens da NF sem vínculo (possíveis extras)"):
                 st.dataframe(extra_nf[["code","desc","qty","price"]],hide_index=True,use_container_width=True)
     with tabs[2]:
-        st.metric("Impacto líquido das diferenças de preço identificadas",br_money(report.loc[price_flags,"Impacto preço NF x pedido"].sum()))
+        st.metric("Impacto líquido das diferenças de preço"+(" (estim.)" if estimated else ""),br_money(report.loc[price_flags,"Impacto preço NF x pedido"].sum()))
         display(report.loc[price_flags,price_cols],"Nenhuma diferença de preço identificada nos campos comparáveis.")
         if q is None: st.caption("Cotação não informada.")
         elif quote["price"].isna().all(): st.caption("Preço da cotação não reconhecido. Confira as configurações de leitura.")
@@ -585,8 +636,11 @@ def render_auditoria_compras():
         {"Indicador":"Itens não faturados","Valor":int(missing.sum())},
         {"Indicador":"Itens com excesso","Valor":int(over.sum())},
         {"Indicador":"Itens a revisar","Valor":int(review.sum())},
+        {"Indicador":"Vínculos prováveis","Valor":len(provisional)},
+        {"Indicador":"Ausências estimadas","Valor":len(inferred_absent)},
+        {"Indicador":"Indicadores incluem estimativas","Valor":"Sim" if estimated else "Não"},
         {"Indicador":"Valor pedido","Valor":pm["Total declarado"]},
         {"Indicador":"Valor NF","Valor":nm["Total declarado"]}])
-    output=export_xlsx({"Resumo":summary,"Atendimento":att,"Nao atendidos":att.loc[partial|missing],"Excessos":att.loc[over],"A revisar":att.loc[review],"Auditoria":report,"Cotacao sem vinculo":qextra,"Pedido":order,"Cotacao":quote,"NF":invoice,"Avisos":pd.DataFrame({"Aviso":notes})})
+    output=export_xlsx({"Resumo":summary,"Atendimento":att,"Nao atendidos":att.loc[partial|missing],"Excessos":att.loc[over],"A revisar":att.loc[review|att["Vínculo NF"].isin(["Provável","Ausência estimada"])],"Auditoria":report,"Cotacao sem vinculo":qextra,"Pedido":order,"Cotacao":quote,"NF":invoice,"Avisos":pd.DataFrame({"Aviso":notes})})
     st.download_button("Exportar auditoria em Excel",output,file_name="Auditoria_compras.xlsx",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",type="primary",use_container_width=True)
     st.caption("Auditoria documental de uma NF por vez. Os documentos não são enviados ao GitHub. Para DANFE de outros layouts, prefira XML.")
