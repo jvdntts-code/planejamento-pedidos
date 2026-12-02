@@ -769,30 +769,31 @@ def require_login():
         st.markdown(
             """
             <style>
-            section[data-testid="stSidebar"] {display: none;}
+            section[data-testid="stSidebar"] {display:none;}
             .nexo-login-title {
-                text-align:center;
-                font-size:2.4rem;
-                font-weight:800;
-                letter-spacing:.10em;
-                margin-top:4.5rem;
+                text-align:center; font-size:2rem; font-weight:800;
+                letter-spacing:-.07em; margin-top:2.1rem;
             }
+            .nexo-login-mark {
+                display:grid; place-items:center; width:48px; height:48px;
+                margin:2rem auto .7rem; background:#2563eb; color:white;
+                border-radius:12px; font-weight:800; font-size:25px;
+            }
+            .nexo-login-title {margin-top:0;}
             .nexo-login-subtitle {
-                text-align:center;
-                opacity:.62;
-                margin-bottom:1.7rem;
+                text-align:center; font-size:.86rem; opacity:.72;
+                margin:.25rem 0 1.3rem;
             }
-            div[data-testid="stTabs"] button {
-                font-size:.92rem;
-            }
+            div[data-testid="stTabs"] button {font-size:.84rem;}
             </style>
-            <div class="nexo-login-title">NEXO</div>
-            <div class="nexo-login-subtitle">Gestão • Planejamento • Inteligência</div>
+            <div class="nexo-login-mark">N</div>
+            <div class="nexo-login-title">NEXO<span class="nexo-by">by JVN</span></div>
+            <div class="nexo-login-subtitle">Inteligência em compras · Acesse seu workspace</div>
             """,
             unsafe_allow_html=True,
         )
 
-        left, center, right = st.columns([1.15, 1.35, 1.15])
+        left, center, right = st.columns([1, 1.25, 1])
         with center:
             with st.container(border=True):
                 tab_login, tab_signup, tab_reset = st.tabs(
