@@ -2382,19 +2382,10 @@ def render_analise_linha():
             render_projection(products, period_days, classify_coverage, criteria)
 
     with detalhe_tab:
-        st.markdown("### Indicadores detalhados")
-
         curve_counts = products["curva_abc"].value_counts()
-        top1, top2, top3, top4 = st.columns(4)
-        top1.metric("Total de Itens", integer(len(products)))
-        top2.metric("Curva A", integer(curve_counts.get("A", 0)))
-        top3.metric("Curva B", integer(curve_counts.get("B", 0)))
-        top4.metric("Curva C", integer(curve_counts.get("C", 0)))
-
-        fin1, fin2, fin3 = st.columns(3)
-        fin1.metric(f"Faturamento {period_days} dias", brl(total_revenue))
-        fin2.metric("Estoque (unidades)", integer(total_stock))
-        fin3.metric("Estoque a Preço de Venda", brl(stock_value))
+        st.caption("Curva ABC · " + " · ".join(
+            f"{c}: {integer(curve_counts.get(c, 0))}" for c in ("A", "B", "C")
+        ))
 
         # Cobertura geral ponderada pelo consumo em unidades, apenas dos produtos com vendas.
         # Estoques sem giro não devem inflar artificialmente a duração estimada.
@@ -2406,12 +2397,8 @@ def render_analise_linha():
         overall_months = overall_days / 30.0 if overall_days is not None else None
         inactive_stock = float(products.loc[~active_sales, "estoque"].clip(lower=0).sum())
 
-        st.markdown("#### Duração geral do estoque")
-        duration_col, daily_col, stock_col = st.columns(3)
-        duration_col.metric(
-            "Cobertura estimada (meses)",
-            f"{overall_months:.1f}" .replace(".", ",") if overall_months is not None else "Sem consumo",
-        )
+        value_col, daily_col, stock_col = st.columns(3)
+        value_col.metric("Estoque a preço de venda", brl(stock_value))
         daily_col.metric("Consumo médio diário (un.)", integer(daily_consumption))
         stock_col.metric("Estoque com vendas (un.)", integer(active_stock))
         st.caption(
@@ -2429,7 +2416,6 @@ def render_analise_linha():
         situation_tab, abc_tab = st.tabs(["Situação de cobertura", "Curva ABC"])
 
         with situation_tab:
-            st.markdown("#### Situação de Cobertura")
             st.dataframe(
                 status_panel,
                 use_container_width=True,
@@ -2444,7 +2430,6 @@ def render_analise_linha():
             )
 
         with abc_tab:
-            st.markdown("#### Curva ABC")
             st.dataframe(
                 abc_panel,
                 use_container_width=True,
