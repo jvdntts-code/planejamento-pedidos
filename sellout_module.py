@@ -813,7 +813,6 @@ def _exportar(resumo, produtos, lojas, periodo_atual, periodo_base):
 def render_sellout():
     base = _carregar()
     st.title("Análise de Sell-out")
-    st.caption("Desempenho comercial por período, produto e loja, com consolidação dos relatórios importados.")
 
     erro = st.session_state.pop("sellout_erro", "")
     if erro:
@@ -880,16 +879,13 @@ def render_sellout():
         st.success(aviso)
         base = _carregar()
     if base.empty:
-        st.info("Importe os relatórios mensais para iniciar. A base é privada e separada por conta do NEXO.")
+        st.caption("Selecione os arquivos em Importar relatórios. Base privada por conta.")
         return
 
     marcas = sorted(base["brand"].replace("", "VOX").unique())
     with sell_filter.popover("Marca e período", use_container_width=True):
         marca = st.selectbox("Marca", marcas, key="sellout_marca_selecionada") if len(marcas) > 1 else marcas[0]
-        if len(marcas) == 1:
-            st.caption(f"Marca: {marca}")
         filter_box = st.container()
-    st.markdown(f"### Marca analisada: {marca}")
     df = base[base["brand"].eq(marca)].copy()
     meses_disponiveis = set(zip(df["year"].astype(int), df["month"].astype(int)))
     st.caption(
@@ -933,8 +929,7 @@ def render_sellout():
     rotulo_atual = _rotulo(periodicidade, escolha)
     rotulo_base = _rotulo_base(periodicidade, meses_base)
 
-    st.markdown("---")
-    st.markdown(f"### {rotulo_atual}")
+    st.subheader(f"{marca} · {rotulo_atual}")
     st.caption(
         f"Cobertura dos arquivos: período atual {qtd_meses_atual}/{len(meses_atual)} mês(es); "
         f"comparação {qtd_meses_base}/{len(meses_base)} mês(es) — {rotulo_base}."
@@ -962,10 +957,7 @@ def render_sellout():
             resumo_atual["revenue"],
             resumo_base["revenue"],
         )
-        st.caption(
-            f"Comparação calculada com {meses_comparaveis} mês(es): "
-            f"{rotulo_atual} versus {rotulo_base}."
-        )
+        st.caption(f"Meses comparáveis: {meses_comparaveis}.")
     else:
         resumo_atual = _resumo(periodo_completo)
         resumo_base = _resumo(base_completa)
@@ -1141,22 +1133,13 @@ def render_sellout():
                 st.markdown("- O volume cresceu, mas o faturamento recuou. Verifique o mix e o valor realizado por unidade.")
             elif resumo_atual["revenue"] < resumo_base["revenue"] and resumo_atual["quantity"] < resumo_base["quantity"]:
                 st.markdown("- Faturamento e volume recuaram juntos. Priorize os SKUs e lojas que mais contribuíram para a queda.")
-        if variacao_media is not None:
-            st.markdown(
-                f"- O valor médio por unidade variou {_percentual(variacao_media, sinal=True)} "
-                "frente à comparação."
-            )
         maiores = produtos[produtos.delta_revenue > 0].nlargest(3, "delta_revenue")
         menores = produtos[produtos.delta_revenue < 0].nsmallest(3, "delta_revenue")
-        if not maiores.empty:
-            st.markdown("- Maiores avanços por código: " + ", ".join(maiores.product_code.astype(str)) + ".")
-        if not menores.empty:
-            st.markdown("- Maiores retrações por código: " + ", ".join(menores.product_code.astype(str)) + ".")
         st.caption(
             "Sem dados de estoque, pedidos e ações comerciais, o NEXO não atribui causas como ruptura, "
             "promoção ou perda de competitividade."
         )
-        st.markdown("### Acompanhamento recomendado")
+        st.markdown("**Ações sugeridas**")
         if not menores.empty:
             st.markdown("- Investigar a retração dos códigos: " + ", ".join(menores.product_code.astype(str)) + ".")
         if not maiores.empty:
