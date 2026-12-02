@@ -1458,9 +1458,8 @@ def render_gestao_pedidos():
 
     supplier_cycles, cycles_error = _load_supplier_cycles()
 
-    with st.sidebar:
-        st.markdown("---")
-        st.markdown("### Gestão de Pedidos")
+    order_import, order_settings, order_space = st.columns([1.25,1.25,2], gap="small")
+    with order_settings.popover("Configurações dos pedidos", use_container_width=True):
 
         supplier_catalog = {}
         for order_data in library.values():
@@ -1565,6 +1564,8 @@ def render_gestao_pedidos():
                     else:
                         st.error(message or "Não foi possível remover todos os pedidos.")
 
+    if not persistence_ready:
+        st.caption("Pedidos sem salvamento permanente: confira Configurações dos pedidos.")
     load_error = st.session_state.get("gestao_pedidos_load_error", "")
     if load_error:
         st.warning(load_error)
@@ -1577,7 +1578,7 @@ def render_gestao_pedidos():
     for error in upload_errors:
         st.error(error)
 
-    with st.popover("Anexar pedidos em PDF"):
+    with order_import.popover("Anexar pedidos em PDF", use_container_width=True):
         st.caption(
             "Você pode selecionar vários PDFs de uma vez. Cada arquivo será transformado em um pedido."
         )
