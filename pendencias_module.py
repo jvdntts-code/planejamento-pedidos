@@ -863,9 +863,6 @@ def _pending_export(df, sheet_name):
 
 def render_pendencias():
     st.title("Análise de Pendências")
-    st.caption(
-        "Importe a relação geral e analise frequência, idade, marcas, criticidade e ajustes dentro do NEXO."
-    )
 
     pending_import, pending_settings, pending_space = st.columns([1.3,1.3,2], gap="small")
     with pending_import.popover("Importar relatório", use_container_width=True):
