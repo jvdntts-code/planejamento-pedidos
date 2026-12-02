@@ -9,14 +9,14 @@ html, body, .stApp, .stApp button, .stApp input, .stApp textarea,
     font-family: Inter, system-ui, -apple-system, sans-serif;
 }
 .block-container {
-    max-width: 1680px; padding: 1.1rem 2rem 2.5rem;
+    max-width: 1680px; padding: 1.15rem 1.6rem 2rem;
 }
 [data-testid="stHeader"] {background: transparent;}
 [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] {gap: .7rem;}
 h1,h2,h3 {letter-spacing:-.035em; font-weight:700;}
-h1 {font-size:clamp(1.55rem,2.5vw,2rem); line-height:1.2; padding:.15rem 0 .4rem;}
-h2 {font-size:1.3rem; padding:.3rem 0;}
-h3 {font-size:1.05rem; padding:.25rem 0;}
+h1 {font-size:clamp(1.45rem,2.3vw,1.85rem) !important; line-height:1.2; padding:.15rem 0 .3rem;}
+h2 {font-size:1.22rem !important; padding:.2rem 0;}
+h3 {font-size:1.02rem !important; padding:.2rem 0;}
 [data-testid="stMarkdownContainer"] p {line-height:1.48;}
 [data-testid="stCaptionContainer"] {font-size:.79rem; line-height:1.45;}
 [data-testid="stSidebar"] {border-right:1px solid rgba(148,163,184,.18);}
@@ -57,9 +57,9 @@ h3 {font-size:1.05rem; padding:.25rem 0;}
 .nexo-sidebar-spacer {height:0; border-top:1px solid rgba(148,163,184,.22); margin:.8rem 0 .25rem;}
 .nexo-sidebar-account {font-size:.78rem; font-weight:650; opacity:.88;}
 [data-testid="stMetric"] {border:1px solid rgba(148,163,184,.24);
-    border-radius:8px; padding:10px 13px; background:rgba(148,163,184,.035);}
+    border-radius:8px; padding:9px 11px; background:rgba(148,163,184,.035);}
 [data-testid="stMetricLabel"] {font-size:.75rem; opacity:.8;}
-[data-testid="stMetricValue"] {font-size:clamp(1.1rem,1.8vw,1.65rem); font-weight:700;
+[data-testid="stMetricValue"] {font-size:clamp(1.1rem,1.8vw,1.65rem) !important; font-weight:700;
     letter-spacing:-.04em; font-variant-numeric:tabular-nums;}
 [data-testid="stMetricDelta"] {font-size:.76rem;}
 .stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] button {
@@ -85,7 +85,7 @@ hr {margin:.65rem 0; opacity:.45;}
 .nexo-home-import {font-size:.68rem; opacity:.65; margin-top:.2rem;}
 .nexo-module-caption {font-size:.7rem; color:#64748b; font-weight:550; letter-spacing:.02em;}
 /* Native navigation rows: predictable spacing and left alignment. */
-[data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] [role="radiogroup"] {
+[data-testid="stSidebar"] [data-testid="stRadio"] [role="radiogroup"] {
     display:flex; flex-direction:column; gap:2px !important; align-items:stretch;
 }
 [data-testid="stSidebar"] [class*="st-key-nexo_group_choice_"] label {
@@ -183,7 +183,7 @@ def render_navigation(is_admin):
                 navigate(selected)
         st.sidebar.radio(group, names, index=None, format_func=lambda name, labels=labels:labels[name],
                          label_visibility="collapsed", key=key, on_change=select_group)
-    st.sidebar.caption("Interface 2.1")
+    st.sidebar.caption("Interface 2.2")
     return page
 
 def render_home(is_admin):
