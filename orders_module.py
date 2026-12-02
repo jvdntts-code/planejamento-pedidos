@@ -1261,18 +1261,11 @@ def _render_order_detail(order_data, ciclo_meses, library):
     with top_right:
         st.caption(f"Anexo: {order_data['filename']}")
 
-    st.success(
-        f"Pedido reconhecido: {header.get('Pedido') or 'sem número'} | "
-        f"{header.get('Itens', 0)} item(ns) extraído(s)."
-    )
-
     if not_parsed:
         st.warning(
             f"{len(not_parsed)} linha(s) com aparência de item não foram interpretadas. "
             "Confira a tabela antes de continuar."
         )
-
-    st.markdown("### Visão geral")
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Pedido", header.get("Pedido") or "—")
@@ -1310,7 +1303,7 @@ def _render_order_detail(order_data, ciclo_meses, library):
     pdf_total = float(header.get("Valor Pedido", 0) or 0)
     item_total = float(header.get("Valor Calculado Itens", 0) or 0)
     if pdf_total and abs(pdf_total - item_total) <= 0.02:
-        st.success("O valor somado dos itens confere com o valor total do PDF.")
+        st.caption("Total conferido com os itens do PDF.")
     elif pdf_total:
         st.warning(
              "O valor somado dos itens não confere com o total informado no PDF. "
@@ -1635,10 +1628,8 @@ def render_gestao_pedidos():
     elif selected_id:
         st.session_state["gestao_pedido_selecionado"] = None
 
-    st.markdown("### Pedidos anexados")
-
     if not library:
-        st.info("Ainda não há pedidos anexados. Use o botão Anexar pedidos em PDF para importar o primeiro pedido.")
+        st.caption("Nenhum pedido anexado. Use Anexar pedidos em PDF.")
         return
 
     search = st.text_input(
