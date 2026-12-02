@@ -427,7 +427,6 @@ def render_consolidacao_precos():
     with import_col:
         with st.popover("Importar listas ZM", use_container_width=True):
             uploads = st.file_uploader("Excel ou ZIP", type=["xlsx", "xlsm", "zip"], accept_multiple_files=True, key="zm_consolidacao_upload")
-            st.caption("Todos os códigos são mantidos, inclusive repetidos.")
     with action_col:
         execute = st.button("Consolidar tabelas", type="primary", key="zm_consolidacao_run", use_container_width=True, disabled=not uploads)
     with status_col:
@@ -464,10 +463,9 @@ def render_consolidacao_precos():
         if factors is None:
             st.warning("Corrija os percentuais em Editar política comercial Diamante para liberar a exportação.")
             return
-        st.caption("Os percentuais configurados são aplicados como descontos sucessivos sobre o preço unitário original, sem acréscimo de IPI. Arredondamento apenas no preço final.")
         calculado = calcular_diamante(df, factors)
         ok = calculado[DIAMANTE_FIELDS[-1]].eq("Calculado")
-        st.success(f"{int(ok.sum())} produtos com preço Diamante calculado.")
+        st.caption(f"Diamante: {int(ok.sum())}/{len(df)} produtos calculados.")
         if not ok.all():
             st.warning(f"{int((~ok).sum())} produtos sem cálculo: confira os dados de origem. O valor calculado permanece em branco.")
             with st.expander("Conferir produtos sem cálculo"):
@@ -477,7 +475,6 @@ def render_consolidacao_precos():
     base_export = df.loc[:, HEADERS[:16]] if leve else df
     if aplicar:
         base_export = pd.concat([base_export, calculado], axis=1)
-        st.caption("Preço líquido Diamante: coluna Q (índice PROCV 17 por EDI) na exportação leve; na completa, os campos calculados são acrescentados ao final.")
     if leve or aplicar:
         cache_key = (result[4], leve, aplicar, tuple(factors.items()) if aplicar else ())
         cache = st.session_state.get("zm_export_variant")
@@ -487,11 +484,12 @@ def render_consolidacao_precos():
         export_data = cache[1]
     else:
         export_data = output
-    if leve:
-        st.caption("Todos os produtos; A:P preservadas. Com Diamante ativo, os cinco campos calculados são acrescentados a partir de Q.")
     export_name = "ZM_Base_PROCV" + ("_Leve" if leve else "") + ("_Diamante" if aplicar else "") + ".xlsx"
     st.download_button(f"Baixar Excel consolidado ({len(export_data)/1024:,.0f} KB)", export_data, file_name=export_name, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", key="zm_consolidacao_download")
-    st.caption("A = EDI · B = NFE · C = preço unitário · D = IPI · E = ICMS. Alíquotas em pontos percentuais (17 = 17%). Preço líquido somente quando informado no arquivo.")
+    with st.expander("Estrutura da exportação e critérios", expanded=False):
+        st.caption("A = EDI · B = NFE · C = preço unitário · D = IPI · E = ICMS. Alíquotas em pontos percentuais (17 = 17%). Preço líquido somente quando informado no arquivo.")
+        st.caption("Na versão leve, A:P permanecem intactas. Com Diamante ativo, o preço líquido fica na coluna Q (PROCV 17 por EDI), seguido dos demais campos calculados. Na completa, os campos são acrescentados ao final.")
+        st.caption("Descontos sucessivos sobre o preço unitário original, sem acréscimo de IPI; arredondamento no final. Os arquivos originais não são modificados. São usados os valores salvos nas células, sem recálculo de fórmulas nem imagens.")
     if edi.any() or nfe.any():
         st.warning("Há códigos repetidos. O PROCV retorna a primeira ocorrência; confira a duplicidade antes de atualizar o ERP.")
         with st.expander("Conferir registros com códigos repetidos"):
@@ -510,4 +508,3 @@ def render_consolidacao_precos():
             mask |= df[col].astype(str).str.contains(query.strip(), case=False, regex=False, na=False)
         preview = preview[mask]
     st.dataframe(preview, hide_index=True, use_container_width=True)
-    st.caption("Os arquivos originais não são modificados. A consolidação usa os valores salvos nas células, não recalcula fórmulas, e não importa imagens ou formatação original.")
