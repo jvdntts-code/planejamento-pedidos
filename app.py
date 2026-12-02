@@ -77,7 +77,6 @@ if pagina == "Minhas Tarefas" and IS_ADMIN:
     st.stop()
 
 st.title("Planejamento Inteligente de Pedido")
-st.caption("Reposição, cobertura e negociação de compras.")
 plan_import, plan_config, plan_manual, plan_pending = st.columns([1.2,1.2,1.2,1.2], gap="small")
 
 REPORT_BRANCHES = ["M1","M6","M11","M12","M13","M21","M22","M23","M25","M26","M27","M28","M29","M31","M32","M33","M35","M39","M40","M56","M57"]
@@ -380,7 +379,6 @@ def parse_pend(df):
 
 
 with plan_config.popover('Configurar pedido', use_container_width=True):
-    st.caption('Ajuste os critérios de compra e simulações.')
 
     bloquear_filial_abastecida = st.checkbox(
         'Não pedir para filial abastecida pelo mínimo cadastrado',
@@ -430,10 +428,6 @@ with plan_config.popover('Configurar pedido', use_container_width=True):
     if excluir_ssa:
         resumo_exclusoes.append('SSA')
     resumo_exclusoes.extend(sorted(lojas_excluidas_individual))
-    if resumo_exclusoes:
-        st.caption('Desconsideradas: ' + ', '.join(resumo_exclusoes))
-    else:
-        st.caption('Nenhuma filial desconsiderada')
 
     leadtime_dias = st.number_input(
         'Lead Time geral (dias)',
@@ -624,8 +618,6 @@ with plan_import.popover("Importar relatório", use_container_width=True):
         key="planejamento_relatorio_principal",
         help="Importe o relatório bruto do Metabase para iniciar o planejamento.",
     )
-    if main:
-        st.caption("✓ Arquivo principal selecionado")
     if st.checkbox("Relatório e modelo", key="planejamento_import_ajuda"):
         st.link_button(
             "Abrir no Metabase",
@@ -646,7 +638,7 @@ with plan_import.popover("Importar relatório", use_container_width=True):
         )
 
 if not main:
-    st.info('Envie o relatório para começar. Se for a primeira utilização, baixe o modelo de importação e siga as instruções do arquivo.')
+    st.caption('Selecione o arquivo em Importar relatório.')
     st.stop()
 
 try:
@@ -663,7 +655,6 @@ if missing:
 base = standardize(raw)
 base = base[base['codigo'].ne('') & base['codigo'].ne('nan')].reset_index(drop=True)
 
-st.caption(f'✓ Relatório reconhecido · {len(base)} produtos')
 
 with plan_manual.popover('Dados manuais', use_container_width=True):
     st.caption('M10, M24, M38, M41 e M45 são manuais. M14 a M19 também podem ter necessidade de compra calculada pelos dados manuais e sempre continuam na análise do mínimo da M20.')
@@ -940,8 +931,6 @@ configuracao = pd.DataFrame({
     ]
 })
 
-st.markdown('---')
-st.subheader('Resultado')
 
 if simular_abc and not negociar_desconto:
     st.markdown('### Simulação de compra por dias de cobertura')
@@ -986,7 +975,7 @@ if simular_abc and not negociar_desconto:
         if origem_abc == 'Arquivo do sistema' and arquivo_abc is None:
             st.info(
                 'Importe o Vendas Produtos que contenha as colunas '
-                'Código, Marca e Curva ABC no menu lateral para simular.'
+                'Código, Marca e Curva ABC em Configurar pedido para simular.'
             )
         elif origem_abc == 'Calculada na Análise de Linha':
             st.warning(
@@ -1037,7 +1026,7 @@ if simular_abc and not negociar_desconto:
             if leadtime_dias == 0:
                 st.info(
                     'Lead time geral está em 0 dia. Informe o prazo real de reposição '
-                    'na configuração lateral para considerar o consumo até a chegada.'
+                    'em Configurar pedido para considerar o consumo até a chegada.'
                 )
             st.caption(
                 'Para cada filial considerada: máx(0, vendas90/90 × '
@@ -1178,4 +1167,5 @@ st.download_button(
     type='primary'
 )
 
-st.caption('Os mínimos das filiais continuam validados pelo maior valor entre mínimo cadastrado e vendas de 90 dias. As caixas de VCA (M25–M29) e SSA (M14–M19) retiram somente a necessidade de compra direta dessas lojas. Todas elas continuam compondo normalmente a análise do mínimo da M20 e o histórico usado no Lead Time. O pedido final é arredondado pela embalagem de compra.')
+with st.expander('Critérios do cálculo final', expanded=False):
+    st.caption('Os mínimos das filiais continuam validados pelo maior valor entre mínimo cadastrado e vendas de 90 dias. As caixas de VCA (M25–M29) e SSA (M14–M19) retiram somente a necessidade de compra direta dessas lojas. Todas elas continuam compondo normalmente a análise do mínimo da M20 e o histórico usado no Lead Time. O pedido final é arredondado pela embalagem de compra.')
