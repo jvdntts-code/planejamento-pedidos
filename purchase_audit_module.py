@@ -519,7 +519,6 @@ def attendance(order, invoice, mapping, absent, pending):
 
 def render_auditoria_compras():
     st.title("Auditoria de Compras")
-    st.caption("Confira o atendimento do pedido e as diferenças comerciais e fiscais.")
     # A barra de ações fica na página; os campos grandes de upload ficam no popover.
     imports,settings,action,space=st.columns([1.45,1.15,1.45,2])
     with imports:
@@ -610,8 +609,6 @@ def render_auditoria_compras():
     if issuer_cnpj:
         identity += f"  ·  CNPJ {format_cnpj(issuer_cnpj)}"
     st.caption(identity)
-    if not issuer_in_order:
-        st.warning("Identificação do fornecedor não conciliada pelo CNPJ do emitente. Confira os documentos.")
     if order_supplier and issuer_supplier and not issuer_in_order:
         st.caption(f"Fornecedor do pedido: {order_supplier} · Emitente da NF: {issuer_supplier}")
     if supplier == "Fornecedor não identificado":
@@ -621,14 +618,14 @@ def render_auditoria_compras():
     b.metric("Valor da NF",br_money(nm["Total declarado"]))
     delta=nm["Total declarado"]-pm["Total declarado"] if valid(nm["Total declarado"]) and valid(pm["Total declarado"]) else None
     c.metric("Diferença total",br_money(delta))
-    if document_warning:
-        st.warning("CNPJs do pedido e da NF não puderam ser conciliados. Confira se os documentos pertencem à mesma compra.")
+    if document_warning or not issuer_in_order:
+        st.warning("Identificação por CNPJ não conciliada integralmente. Confira o fornecedor e o destinatário dos documentos.")
     st.subheader("Atendimento do pedido")
     att=attendance(order,invoice,preview_mapping,preview_absent,preview_pending)
     att["Vínculo NF"]=["Ausência estimada" if i in inferred_absent else "Provável" if i in provisional else "A revisar" if i in preview_pending else "Confirmado" if i in absent or i not in auto or mapping.get(i)!=auto.get(i) else "Referência exata" for i in order.index]
     estimated=bool(provisional or inferred_absent)
-    if estimated:
-        st.caption(f"Estimativa com {len(provisional)} equivalência(s) provável(is) e {len(inferred_absent)} ausência(s) estimada(s). Revise apenas se necessário; confirmação em lote disponível abaixo.")
+    if estimated or preview_pending:
+        st.caption(f"Auditoria provisória · {len(provisional)} vínculos prováveis · {len(inferred_absent)} faltas estimadas · {len(preview_pending)} sem vínculo. Confirme em Revisar vínculos.")
     review=att["Status"].str.contains("revisar")
     full=att["Status"].isin(["Integral","Excesso"])
     partial=att["Status"].eq("Parcial")
@@ -713,8 +710,6 @@ def render_auditoria_compras():
         report.loc[i,"Situação"]="Unidade/quantidade a revisar; impacto não calculado"
     st.divider()
     st.subheader("Central de divergências")
-    if estimated:
-        st.caption("Apontamentos e valores incluem correspondências prováveis; confirme os vínculos antes de usar como auditoria definitiva.")
     price_cols=["Código ERP","Referência","Dif. NF x pedido (%)","Dif. NF x cotação (%)",
                 "Unitário pedido líquido","Unitário cotação","Unitário NF comparado",
                 "Dif. NF x pedido","Dif. NF x cotação","Impacto preço NF x pedido","Vínculo NF"]
@@ -727,7 +722,6 @@ def render_auditoria_compras():
         else: st.dataframe(df,hide_index=True,use_container_width=True)
     with tabs[0]:
         display(att.loc[partial|missing,cols],"Nenhum item não atendido identificado nos vínculos confirmados.")
-        if review.any(): st.caption(f"{int(review.sum())} itens ainda precisam de revisão; não foram classificados como falta.")
     with tabs[1]:
         display(att.loc[over,cols],"Nenhum excesso identificado nos vínculos confirmados.")
         extra_nf=invoice.loc[~invoice.index.isin(preview_mapping.values())]
@@ -762,7 +756,8 @@ def render_auditoria_compras():
             }.items():
                 configs[col]=st.column_config.NumberColumn(label,format="%.2f",width="small")
             st.dataframe(price_view,hide_index=True,use_container_width=True,column_config=configs,column_order=price_cols)
-        st.caption("Variação (%) = (preço da NF ÷ preço de referência − 1) × 100. Positivo: aumento; negativo: redução. Base ausente ou zero: campo em branco.")
+        with st.expander("Critério da variação de preço", expanded=False):
+            st.caption("Variação (%) = (preço da NF ÷ preço de referência − 1) × 100. Positivo: aumento; negativo: redução. Base ausente ou zero: campo em branco.")
         if q is None: st.caption("Cotação não informada.")
         elif quote["price"].isna().all(): st.caption("Preço da cotação não reconhecido. Confira as configurações de leitura.")
     with tabs[3]:
