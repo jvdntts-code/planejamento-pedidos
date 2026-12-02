@@ -78,6 +78,29 @@ def pdf_text(upload):
     return text
 
 
+def supplier_from_order(text):
+    """Lê o cadastro de fornecedor do cabeçalho ERP, não o nome do comprador."""
+    match = re.search(r"(?im)^\s*(F\d{6})[ \t]+([^\r\n]+)", text)
+    if not match:
+        return "", ""
+    return match.group(1).upper(), match.group(2).strip()
+
+
+def supplier_from_danfe(text, key_digits):
+    """Identifica o emitente pelo recibo do DANFE e CNPJ pela chave de acesso."""
+    match = re.search(r"(?im)^\s*RECEBEMOS\s+DE\s+(.+?)(?:,\s*OS\s+PRODUTOS|\s+OS\s+PRODUTOS|\s+OS\s+SERVIÇOS|\s+OS\s+SERVICOS)", text)
+    name = match.group(1).strip(" ,") if match else ""
+    cnpj = key_digits[6:20] if len(key_digits) == 44 else ""
+    return name, cnpj
+
+
+def format_cnpj(value):
+    digits = re.sub(r"\D", "", str(value or ""))
+    if len(digits) != 14:
+        return ""
+    return f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
+
+
 def parse_order(upload):
     text = pdf_text(upload)
     rows, items, notes = [], [], []
@@ -105,7 +128,9 @@ def parse_order(upload):
         notes.append("Total declarado do pedido não localizado; confira manualmente.")
     elif abs(sum(df["total"]) + sum(rounded(r["total"]*r["ipi"]/100) for r in rows) - expected) > .05:
         notes.append("Soma dos itens e IPI difere do total declarado do pedido.")
+    supplier_code, supplier_name = supplier_from_order(text)
     return df, {"Número": match.group(1) if match else "", "Total declarado": expected,
+                "Fornecedor": supplier_name, "Código fornecedor": supplier_code,
                 "CNPJs": cnpjs, "Frete": (re.search(r"FRETE\.*:\s*([A-Z ]+)", text) or [None, ""])[1].strip()}, notes
 
 
@@ -190,7 +215,10 @@ def parse_invoice(upload):
                 d["ipi_value"] = number(ip.findtext(".//vIPI"), xml=True)
             rows.append(d)
         df = frame(rows)
-        meta = {"Número": nfe.findtext("./ide/nNF"), "Total declarado": number(nfe.findtext("./total/ICMSTot/vNF"), xml=True),
+        meta = {"Fornecedor": nfe.findtext("./emit/xNome") or "",
+                "Nome fantasia": nfe.findtext("./emit/xFant") or "",
+                "CNPJ emitente": nfe.findtext("./emit/CNPJ") or "",
+                "Número": nfe.findtext("./ide/nNF"), "Total declarado": number(nfe.findtext("./total/ICMSTot/vNF"), xml=True),
                 "Total produtos": number(nfe.findtext("./total/ICMSTot/vProd"), xml=True),
                 "CNPJs": [nfe.findtext("./emit/CNPJ"), nfe.findtext("./dest/CNPJ")],
                 "Frete": {"0":"EMITENTE","1":"DESTINATÁRIO","2":"TERCEIROS","3":"PRÓPRIO EMITENTE","4":"PRÓPRIO DESTINATÁRIO","9":"SEM FRETE"}.get(nfe.findtext("./transp/modFrete"), "")}
@@ -212,7 +240,9 @@ def parse_invoice(upload):
         match = re.search(r"NO VALOR DE\s*R\$\s*([\d.]+,\d{2})", text, re.I)
         key = re.search(r"\b(?:\d{4}\s+){10}\d{4}\b", text)
         key_digits = re.sub(r"\D", "", key.group()) if key else ""
-        meta = {"Número": key_digits[25:34].lstrip("0") if key_digits else "",
+        issuer_name, issuer_cnpj = supplier_from_danfe(text, key_digits)
+        meta = {"Fornecedor": issuer_name, "CNPJ emitente": issuer_cnpj,
+                "Número": key_digits[25:34].lstrip("0") if key_digits else "",
                 "Total declarado": number(match.group(1)) if match else None,
                 "Total produtos": None,
                 "CNPJs": re.findall(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", text),
@@ -506,8 +536,28 @@ def render_auditoria_compras():
         inferred_absent=preview_pending-rejected
     preview_absent=absent|inferred_absent
     preview_pending-=inferred_absent
+    # O fornecedor do ERP só complementa a NF se o CNPJ do emitente estiver no pedido.
+    order_supplier = pm.get("Fornecedor") or ""
+    issuer_supplier = nm.get("Fornecedor") or ""
+    issuer_cnpj = re.sub(r"\D", "", str(nm.get("CNPJ emitente") or ""))
+    issuer_in_order = bool(issuer_cnpj and issuer_cnpj in pc)
+    supplier = (order_supplier if issuer_in_order and order_supplier else
+                issuer_supplier or order_supplier or "Fornecedor não identificado")
+    supplier_source = ("Pedido ERP (CNPJ do emitente localizado no pedido)" if issuer_in_order and order_supplier else
+                       "Emitente da NF" if issuer_supplier else
+                       "Pedido ERP (emitente não identificado)" if order_supplier else "Não identificado")
     st.divider()
-    st.markdown(f"### Pedido {pm['Número'] or '—'}  ·  NF {nm['Número'] or '—'}")
+    st.subheader(supplier)
+    identity = f"Pedido {pm['Número'] or '—'}  ·  NF-e {nm['Número'] or '—'}"
+    if issuer_cnpj:
+        identity += f"  ·  CNPJ {format_cnpj(issuer_cnpj)}"
+    st.caption(identity)
+    if not issuer_in_order:
+        st.warning("Identificação do fornecedor não conciliada pelo CNPJ do emitente. Confira os documentos.")
+    if order_supplier and issuer_supplier and not issuer_in_order:
+        st.caption(f"Fornecedor do pedido: {order_supplier} · Emitente da NF: {issuer_supplier}")
+    if supplier == "Fornecedor não identificado":
+        st.caption("O nome não foi reconhecido no layout dos arquivos. Prefira o XML da NF-e.")
     a,b,c=st.columns(3)
     a.metric("Valor do pedido",br_money(pm["Total declarado"]))
     b.metric("Valor da NF",br_money(nm["Total declarado"]))
@@ -679,7 +729,16 @@ def render_auditoria_compras():
         st.write("Pedido");st.dataframe(order,hide_index=True)
         st.write("Cotação");st.dataframe(quote,hide_index=True)
         st.write("NF");st.dataframe(invoice,hide_index=True)
-    summary=pd.DataFrame([{"Indicador":"Itens solicitados","Valor":len(att)},
+    summary=pd.DataFrame([{"Indicador":"Fornecedor","Valor":supplier},
+        {"Indicador":"Fornecedor do pedido","Valor":order_supplier},
+        {"Indicador":"Emitente NF","Valor":issuer_supplier},
+        {"Indicador":"CNPJ emitente","Valor":format_cnpj(issuer_cnpj)},
+        {"Indicador":"Código fornecedor ERP","Valor":pm.get("Código fornecedor","")},
+        {"Indicador":"Origem do nome exibido","Valor":supplier_source},
+        {"Indicador":"CNPJ emitente localizado no pedido","Valor":"Sim" if issuer_in_order else "Não"},
+        {"Indicador":"Pedido","Valor":pm.get("Número","")},
+        {"Indicador":"NF-e","Valor":nm.get("Número","")},
+        {"Indicador":"Itens solicitados","Valor":len(att)},
         {"Indicador":"Itens integralmente atendidos (%)","Valor":pct_items},
         {"Indicador":"Quantidade atendida (%)","Valor":pct_units},
         {"Indicador":"Itens parcialmente atendidos","Valor":int(partial.sum())},
