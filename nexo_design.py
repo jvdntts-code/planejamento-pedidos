@@ -21,7 +21,7 @@ h3 {font-size:1.02rem !important; padding:.2rem 0;}
 [data-testid="stSidebarHeader"] {padding:.35rem .5rem .1rem;}
 [data-testid="stSidebarUserContent"] {padding-top:.5rem !important; padding-bottom:1rem;}
 [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap:.2rem;}
-.nexo-brand {display:flex;align-items:center;gap:.65rem;padding:.2rem .4rem .6rem;}
+.nexo-brand {display:flex;align-items:center;gap:.65rem;min-height:54px;box-sizing:border-box;padding:.25rem .4rem 1rem;margin:0;}
 .nexo-mark {display:grid;place-items:center;width:33px;height:33px;flex-shrink:0;
     background:#2563eb;color:#fff;border-radius:8px;font-size:18px;font-weight:800;}
 .nexo-title {font-size:1.5rem;font-weight:800;letter-spacing:-.065em;line-height:1.1;}
@@ -56,22 +56,42 @@ h3 {font-size:1.02rem !important; padding:.2rem 0;}
 .nexo-sidebar-spacer {height:1px;border-top:1px solid rgba(148,163,184,.2);margin:.6rem .4rem .3rem;}
 .nexo-sidebar-account {font-size:.8rem;font-weight:600;}
 /* Home: each module is a single accessible clickable card. */
-.nexo-home-group {font-size:.78rem;font-weight:600;color:inherit;opacity:.7;margin:.65rem 0 .1rem;}
+.nexo-home-group {font-size:.78rem;font-weight:600;color:inherit;opacity:.76;line-height:1.4;padding:.55rem 0 .25rem;margin:0;}
 [class*="st-key-nexo_home_"] button {
-    min-height:5rem !important; padding:.75rem .9rem !important;
-    justify-content:flex-start !important; align-items:flex-start !important;
-    text-align:left !important; border:1px solid rgba(148,163,184,.28);
-    border-radius:8px !important; box-shadow:none;
+    display:flex !important; flex-direction:column !important;
+    min-height:7.25rem !important; height:auto; padding:.8rem 1rem !important;
+    justify-content:center !important; align-items:flex-start !important; gap:.45rem !important;
+    text-align:left !important; border:1px solid rgba(148,163,184,.25);
+    border-radius:9px !important; box-shadow:none !important;
 }
 [class*="st-key-nexo_home_"] button > div,
 [class*="st-key-nexo_home_"] button [data-testid="stMarkdownContainer"] {
     text-align:left !important; justify-content:flex-start !important;
 }
 [class*="st-key-nexo_home_"] button p {
-    white-space:pre-line; text-align:left !important; margin:0; font-size:.81rem; line-height:1.6;
+    white-space:normal; text-align:left !important; margin:0 !important;
+    font-size:.78rem; font-weight:400; line-height:1.5; color:inherit;
 }
-[class*="st-key-nexo_home_"] button strong {font-size:.94rem; font-weight:650;}
-[class*="st-key-nexo_home_"] button:hover {border-color:#2563eb;}
+[class*="st-key-nexo_home_"] button strong {
+    display:block !important; margin:0 0 .18rem !important;
+    font-size:.94rem; font-weight:700; line-height:1.3;
+}
+[class*="st-key-nexo_home_"] button [data-testid="stIconMaterial"],
+[class*="st-key-nexo_home_"] button .material-symbols-rounded,
+[class*="st-key-nexo_home_"] button .material-icons {
+    color:#2563eb !important; font-size:1.5rem !important; line-height:1 !important;
+}
+[class*="st-key-nexo_home_"] button:hover {
+    border-color:#2563eb !important; background:rgba(37,99,235,.055);
+}
+[class*="st-key-nexo_home_"] button:focus-visible {
+    outline:2px solid #2563eb; outline-offset:2px;
+}
+@media (min-width:1000px) {
+    section[data-testid="stSidebar"][aria-expanded="true"] {
+        width:248px !important; min-width:248px !important; max-width:248px !important;
+    }
+}
 /* Shared internal pages: keep analysis above decoration. */
 [data-testid="stMetric"] {border:1px solid rgba(148,163,184,.2);border-radius:7px;
     padding:8px 11px;background:transparent;}
@@ -165,6 +185,6 @@ def render_home(is_admin):
         cols = st.columns(3, gap="small")
         for ii, (col, item) in enumerate(zip(cols, items)):
             name, label, icon, description = item
-            col.button(f"**{label}**\n\n{description}", icon=icon,
+            col.button(f"**{label}** {description}", icon=icon,
                        key=f"nexo_home_{gi}_{ii}", use_container_width=True,
                        on_click=navigate, args=(name,))
