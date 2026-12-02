@@ -78,20 +78,66 @@ def pdf_text(upload):
     return text
 
 
+def clean_supplier_name(value):
+    value = re.sub(r"\s+", " ", str(value or "")).strip(" ,;:-")
+    value = re.split(r"\s+(?:C\.?N\.?P\.?J\.?|CPF|FONE|FAX|ENDEREÇO|DATA ENTREGA|DATA PEDIDO)\s*[:.]|\s+\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", value, maxsplit=1, flags=re.I)[0].strip(" ,;:-")
+    if len(value) < 2 or not any(c.isalpha() for c in value):
+        return ""
+    if re.match(r"^(?:DATA|CNPJ|CPF|FONE|FAX|ENDERE[CÇ]O|INSCRI[CÇ][AÃ]O|PEDIDO|IDENTIFICA[CÇ][AÃ]O|RAZ[AÃ]O SOCIAL|NOME\s*/|DANFE|CEP|CHAVE DE ACESSO|FORNECEDOR|PROTOCOLO)\b", value, re.I):
+        return ""
+    return value if len(value) <= 160 else ""
+
+
 def supplier_from_order(text):
-    """Lê o cadastro de fornecedor do cabeçalho ERP, não o nome do comprador."""
-    match = re.search(r"(?im)^\s*(F\d{6})[ \t]+([^\r\n]+)", text)
-    if not match:
-        return "", ""
-    return match.group(1).upper(), match.group(2).strip()
+    """Nome no cadastro ERP, no campo fornecedor ou na assinatura do fornecedor."""
+    header = text[:5000]
+    for match in re.finditer(r"(?i)\b(F\d{4,10})[ \t]*(?:[-:][ \t]*)?([^\r\n]*)", header):
+        code = match.group(1).upper()
+        name = clean_supplier_name(match.group(2))
+        if not name:
+            following = header[match.end():].splitlines()
+            name = clean_supplier_name(next((v for v in following if v.strip()), ""))
+        if name:
+            return code, name
+    match = re.search(r"(?im)^\s*(?:NOME DO FORNECEDOR|FORNECEDOR(?:\s*/\s*RAZ[AÃ]O SOCIAL)?)\s*:\s*([^\r\n]+)", header)
+    if match:
+        name = clean_supplier_name(match.group(1))
+        if name:
+            return "", name
+    match = re.search(r"(?im)^\s*([^\r\n]+)\r?\n[ \t]*FORNECEDOR[ \t]*$", text)
+    if match:
+        name = clean_supplier_name(match.group(1))
+        if name:
+            return "", name
+    return "", ""
 
 
 def supplier_from_danfe(text, key_digits):
-    """Identifica o emitente pelo recibo do DANFE e CNPJ pela chave de acesso."""
-    match = re.search(r"(?im)^\s*RECEBEMOS\s+DE\s+(.+?)(?:,\s*OS\s+PRODUTOS|\s+OS\s+PRODUTOS|\s+OS\s+SERVIÇOS|\s+OS\s+SERVICOS)", text)
-    name = match.group(1).strip(" ,") if match else ""
+    """Prioriza recibo e identificação explícita do emitente; nunca o destinatário."""
+    header = re.split(r"DESTINAT[ÁA]RIO\s*/\s*REMETENTE|DADOS DO DESTINAT[ÁA]RIO", text, maxsplit=1, flags=re.I)[0][:6000]
     cnpj = key_digits[6:20] if len(key_digits) == 44 else ""
-    return name, cnpj
+    receipt = re.search(r"\bRECEBEMOS\s+DE\s*:?\s*(.+?)(?:,?\s+OS\s+(?:PRODUTOS|SERVI[ÇC]OS|VOLUMES)|,?\s+AS\s+MERCADORIAS)", header, re.I | re.S)
+    if receipt:
+        name = clean_supplier_name(receipt.group(1))
+        if name:
+            return name, cnpj
+    for match in re.finditer(r"(?im)^[ \t]*(?:IDENTIFICA[CÇ][AÃ]O DO EMITENTE|RAZ[AÃ]O SOCIAL DO EMITENTE|EMITENTE)\s*:?[ \t]*([^\r\n]*)", header):
+        name = clean_supplier_name(match.group(1))
+        if name:
+            return name, cnpj
+        following = header[match.end():].splitlines()
+        name = clean_supplier_name(next((v for v in following if v.strip()), ""))
+        if name:
+            return name, cnpj
+    # Alguns DANFEs imprimem a razão social em linha isolada antes do endereço.
+    legal = []
+    for line in header.splitlines():
+        if re.search(r"(?:\bLTDA\.?|\bS\s*\.?\s*A\.?|\bEIRELI|\bME|\bEPP)\s*$", line, re.I):
+            name = clean_supplier_name(line)
+            if name and not re.search(r"\b(?:DESTINAD[OA]S|RECEBEMOS|TRANSPORTADOR|REMETENTE)\b", name, re.I):
+                legal.append(name)
+    unique = list(dict.fromkeys(legal))
+    return (unique[0] if len(unique) == 1 else ""), cnpj
 
 
 def format_cnpj(value):
@@ -215,7 +261,7 @@ def parse_invoice(upload):
                 d["ipi_value"] = number(ip.findtext(".//vIPI"), xml=True)
             rows.append(d)
         df = frame(rows)
-        meta = {"Fornecedor": nfe.findtext("./emit/xNome") or "",
+        meta = {"Fornecedor": nfe.findtext("./emit/xNome") or nfe.findtext("./emit/xFant") or "",
                 "Nome fantasia": nfe.findtext("./emit/xFant") or "",
                 "CNPJ emitente": nfe.findtext("./emit/CNPJ") or "",
                 "Número": nfe.findtext("./ide/nNF"), "Total declarado": number(nfe.findtext("./total/ICMSTot/vNF"), xml=True),
@@ -494,8 +540,10 @@ def render_auditoria_compras():
     if not ready:
         st.caption("Selecione o pedido e a nota fiscal em Importar documentos.")
         return
-    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled)
-    if execute:
+    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled,"supplier-v3")
+    previous=st.session_state.get("aud_result")
+    refresh_metadata=bool(previous and previous[0]!=signature and tuple(previous[0][:4])==signature[:4])
+    if execute or refresh_metadata:
         st.session_state.pop("aud_result",None)
         st.session_state.pop("aud_confirmed_links",None)
         st.session_state["aud_run_id"]=st.session_state.get("aud_run_id",0)+1
@@ -546,8 +594,18 @@ def render_auditoria_compras():
     supplier_source = ("Pedido ERP (CNPJ do emitente localizado no pedido)" if issuer_in_order and order_supplier else
                        "Emitente da NF" if issuer_supplier else
                        "Pedido ERP (emitente não identificado)" if order_supplier else "Não identificado")
+    # Exceção operacional: nome manual somente quando ambos os documentos falham.
+    if not order_supplier and not issuer_supplier:
+        with st.popover("Identificar fornecedor"):
+            manual_supplier = st.text_input("Nome do fornecedor", key=f"aud_supplier_manual_{signature}",
+                                            help="Preencha apenas se o nome não foi extraído do pedido nem da NF.")
+        if manual_supplier.strip():
+            supplier = manual_supplier.strip()
+            supplier_source = "Informado manualmente (não verificado nos documentos)"
     st.divider()
     st.subheader(supplier)
+    if supplier_source.startswith("Informado manualmente"):
+        st.caption("Nome informado manualmente.")
     identity = f"Pedido {pm['Número'] or '—'}  ·  NF-e {nm['Número'] or '—'}"
     if issuer_cnpj:
         identity += f"  ·  CNPJ {format_cnpj(issuer_cnpj)}"
@@ -557,7 +615,7 @@ def render_auditoria_compras():
     if order_supplier and issuer_supplier and not issuer_in_order:
         st.caption(f"Fornecedor do pedido: {order_supplier} · Emitente da NF: {issuer_supplier}")
     if supplier == "Fornecedor não identificado":
-        st.caption("O nome não foi reconhecido no layout dos arquivos. Prefira o XML da NF-e.")
+        st.caption("Use Identificar fornecedor se o layout não permitir a extração automática.")
     a,b,c=st.columns(3)
     a.metric("Valor do pedido",br_money(pm["Total declarado"]))
     b.metric("Valor da NF",br_money(nm["Total declarado"]))
