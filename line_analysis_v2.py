@@ -1966,10 +1966,7 @@ def render_analise_linha():
     )
 
     # Importação compacta na barra lateral: mantém o dashboard livre para análise.
-    with st.sidebar.expander(
-        "📁 Arquivos da Análise de Linha",
-        expanded=not bool(st.session_state.get("linha_raw_v2")),
-    ):
+    with st.popover("Importar relatórios da linha"):
         uploaded = st.file_uploader(
             "Lista de Produtos por Marca",
             type=["xlsx", "xlsm", "xls", "csv"],
