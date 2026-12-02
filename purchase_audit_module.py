@@ -256,6 +256,16 @@ def valid(v):
     return v is not None and not pd.isna(v)
 
 
+def price_change_pct(new_price, base_price):
+    """Variação percentual em pontos percentuais: 10 significa 10%."""
+    if not valid(new_price) or not valid(base_price) or base_price <= 0:
+        return None
+    new = Decimal(str(new_price))
+    base = Decimal(str(base_price))
+    return float(((new - base) / base * Decimal(100)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 def audit(order, quote, invoice, mapping, tolerance=.01, quote_qty=False):
     rows = []
     used_nf, used_q = set(), set()
@@ -298,6 +308,9 @@ def audit(order, quote, invoice, mapping, tolerance=.01, quote_qty=False):
             "Unitário pedido bruto":p["price"],"Desc. pedido (%)":p["discount"],"Unitário pedido líquido":rounded(pprice),
             "Unitário cotação":qprice,"Unitário NF":n.get("price"),"Unitário NF comparado":nprice,
             "Dif. cotação x pedido":qdelta,"Dif. NF x pedido":ndelta,"Dif. NF x cotação":nqdelta,
+            "Dif. cotação x pedido (%)":price_change_pct(qprice,pprice),
+            "Dif. NF x pedido (%)":price_change_pct(nprice,pprice),
+            "Dif. NF x cotação (%)":price_change_pct(nprice,qprice),
             "Impacto preço NF x pedido":rounded((nprice-pprice)*n["qty"]) if valid(nprice) and valid(n.get("qty")) else None,
             "IPI pedido (%)":p["ipi"],"IPI cotação (%)":q.get("ipi"),"IPI NF (%)":n.get("ipi"),
             "ICMS cotação (%)":q.get("icms"),"ICMS NF (%)":n.get("icms"),"NCM cotação":q.get("ncm"),"NCM NF":n.get("ncm"),
@@ -585,7 +598,9 @@ def render_auditoria_compras():
     st.subheader("Central de divergências")
     if estimated:
         st.caption("Apontamentos e valores incluem correspondências prováveis; confirme os vínculos antes de usar como auditoria definitiva.")
-    price_cols=["Código ERP","Referência","Unitário pedido líquido","Unitário cotação","Unitário NF","Dif. NF x pedido","Dif. NF x cotação","Impacto preço NF x pedido","Vínculo NF"]
+    price_cols=["Código ERP","Referência","Unitário pedido líquido","Unitário cotação","Unitário NF comparado",
+                "Dif. NF x pedido","Dif. NF x pedido (%)","Dif. NF x cotação","Dif. NF x cotação (%)",
+                "Impacto preço NF x pedido","Vínculo NF"]
     price_flags=report["Situação"].str.contains("Preço ",regex=False,na=False)
     fiscal_flags=report["Situação"].str.contains(r"IPI |ICMS |NCM ",regex=True,na=False)
     tabs=st.tabs([f"Não atendidos ({int((partial|missing).sum())})",f"Excessos ({int(over.sum())})",f"Preços ({int(price_flags.sum())})",f"Fiscal ({int(fiscal_flags.sum())})","Outros","Todos os itens"])
@@ -604,7 +619,14 @@ def render_auditoria_compras():
                 st.dataframe(extra_nf[["code","desc","qty","price"]],hide_index=True,use_container_width=True)
     with tabs[2]:
         st.metric("Impacto líquido das diferenças de preço"+(" (estim.)" if estimated else ""),br_money(report.loc[price_flags,"Impacto preço NF x pedido"].sum()))
-        display(report.loc[price_flags,price_cols],"Nenhuma diferença de preço identificada nos campos comparáveis.")
+        price_view=report.loc[price_flags,price_cols]
+        if price_view.empty:
+            st.caption("Nenhuma diferença de preço identificada nos campos comparáveis.")
+        else:
+            configs={col:st.column_config.NumberColumn(col,format="%.2f") for col in price_cols if col.startswith(("Unitário","Dif.","Impacto"))}
+            configs["Unitário NF comparado"]=st.column_config.NumberColumn("Unitário NF líquido",format="%.2f")
+            st.dataframe(price_view,hide_index=True,use_container_width=True,column_config=configs)
+        st.caption("Variação (%) = (preço da NF ÷ preço de referência − 1) × 100. Positivo: aumento; negativo: redução. Base ausente ou zero: campo em branco.")
         if q is None: st.caption("Cotação não informada.")
         elif quote["price"].isna().all(): st.caption("Preço da cotação não reconhecido. Confira as configurações de leitura.")
     with tabs[3]:
