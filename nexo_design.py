@@ -20,25 +20,41 @@ h3 {font-size:1.05rem; padding:.25rem 0;}
 [data-testid="stMarkdownContainer"] p {line-height:1.48;}
 [data-testid="stCaptionContainer"] {font-size:.79rem; line-height:1.45;}
 [data-testid="stSidebar"] {border-right:1px solid rgba(148,163,184,.18);}
-[data-testid="stSidebarContent"] {padding-top:.35rem;}
-[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap:.35rem;}
-[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {margin-bottom:.15rem;}
-.nexo-brand {padding:.55rem .3rem .85rem; border-bottom:1px solid rgba(148,163,184,.24); margin-bottom:.35rem;}
+[data-testid="stSidebarContent"] {padding-top:0;}
+[data-testid="stSidebarHeader"] {padding-top:.35rem; padding-bottom:.2rem;}
+[data-testid="stSidebarUserContent"] {padding-top:.45rem !important; padding-bottom:1rem;}
+[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap:.22rem;}
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {margin:0;}
+.nexo-brand {padding:.3rem .35rem .8rem; border-bottom:1px solid rgba(148,163,184,.24); margin:0 0 .45rem;}
 .nexo-brand-line {display:flex; align-items:center; gap:.65rem;}
-.nexo-mark {display:grid; place-items:center; width:36px; height:36px; background:#2563eb;
+.nexo-mark {display:grid; place-items:center; flex-shrink:0; width:36px; height:36px; background:#2563eb;
     color:#fff; border-radius:9px; font-size:19px; font-weight:800; letter-spacing:-.07em;}
-.nexo-title {font-size:1.45rem; font-weight:800; letter-spacing:-.065em; line-height:1;}
+.nexo-title {font-size:1.45rem; font-weight:800; letter-spacing:-.065em; line-height:1.1;}
 .nexo-by {font-size:.65rem; opacity:.65; font-weight:500; margin-left:.35rem;}
-.nexo-subtitle {font-size:.66rem; letter-spacing:.025em; opacity:.7; margin-top:.45rem;}
-.nexo-nav-group {font-size:.62rem; letter-spacing:.09em; font-weight:700;
-    opacity:.65; margin:.55rem .25rem .12rem; text-transform:uppercase;}
-[class*="st-key-nexo_nav_"] button {justify-content:flex-start; min-height:2.05rem;
-    font-size:.79rem; font-weight:550; padding:.32rem .55rem; border-radius:6px; text-align:left;}
-[class*="st-key-nexo_nav_"] button p {font-size:.79rem; margin:0;}
-[class*="st-key-nexo_nav_"] button[kind="secondary"] {border-color:transparent; background:transparent;}
-[class*="st-key-nexo_nav_"] button[kind="secondary"]:hover {background:rgba(148,163,184,.13); border-color:transparent;}
-[class*="st-key-nexo_nav_"] button[kind="primary"] {background:#2563eb; border-color:#2563eb; color:#fff;}
-.nexo-sidebar-spacer {height:.55rem; border-top:1px solid rgba(148,163,184,.22); margin-top:.65rem;}
+.nexo-subtitle {font-size:.7rem; letter-spacing:.01em; opacity:.76; margin-top:.28rem;}
+.nexo-nav-group {display:block; font-size:.65rem; letter-spacing:.075em; font-weight:700;
+    line-height:1.4; opacity:.73; padding:.65rem .55rem .22rem; margin:0; text-transform:uppercase;}
+/* Preserve the native button interactions; align both the button and its inner label. */
+[data-testid="stSidebar"] [data-testid="stButton"] button {
+    justify-content:flex-start !important; text-align:left !important;
+    min-height:2.1rem; padding:.35rem .65rem; border-radius:6px;
+}
+[data-testid="stSidebar"] [data-testid="stButton"] button [data-testid="stMarkdownContainer"] {
+    text-align:left !important; width:100%;
+}
+[data-testid="stSidebar"] [data-testid="stButton"] button p {
+    text-align:left !important; font-size:.82rem; font-weight:550; margin:0;
+}
+[data-testid="stSidebar"] [class*="st-key-nexo_nav_"] button[kind="secondary"] {
+    border-color:transparent; background:transparent;
+}
+[data-testid="stSidebar"] [class*="st-key-nexo_nav_"] button[kind="secondary"]:hover {
+    background:rgba(148,163,184,.15); border-color:transparent;
+}
+[data-testid="stSidebar"] [class*="st-key-nexo_nav_"] button[kind="primary"] {
+    background:#2563eb; border-color:#2563eb; color:#fff;
+}
+.nexo-sidebar-spacer {height:0; border-top:1px solid rgba(148,163,184,.22); margin:.8rem 0 .25rem;}
 .nexo-sidebar-account {font-size:.78rem; font-weight:650; opacity:.88;}
 [data-testid="stMetric"] {border:1px solid rgba(148,163,184,.24);
     border-radius:8px; padding:10px 13px; background:rgba(148,163,184,.035);}
@@ -122,7 +138,8 @@ def render_navigation(is_admin):
     </div>
     """, unsafe_allow_html=True)
     for gi,(group,items) in enumerate(groups):
-        st.sidebar.markdown(f'<div class="nexo-nav-group">{group}</div>',unsafe_allow_html=True)
+        if gi != 0:
+            st.sidebar.markdown(f'<div class="nexo-nav-group">{group}</div>',unsafe_allow_html=True)
         for ii,(name,label,icon,_,_) in enumerate(items):
             st.sidebar.button(f"{icon}  {label}", key=f"nexo_nav_{gi}_{ii}",
                 type="primary" if page==name else "secondary", use_container_width=True,
