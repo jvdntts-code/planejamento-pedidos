@@ -1577,7 +1577,7 @@ def render_gestao_pedidos():
     for error in upload_errors:
         st.error(error)
 
-    with st.sidebar.expander("📁 Anexar pedidos em PDF", expanded=not bool(library)):
+    with st.popover("Anexar pedidos em PDF"):
         st.caption(
             "Você pode selecionar vários PDFs de uma vez. Cada arquivo será transformado em um pedido."
         )
@@ -1637,7 +1637,7 @@ def render_gestao_pedidos():
     st.markdown("### Pedidos anexados")
 
     if not library:
-        st.info("Ainda não há pedidos anexados. Use o painel de PDFs no menu lateral para importar o primeiro pedido.")
+        st.info("Ainda não há pedidos anexados. Use o botão Anexar pedidos em PDF para importar o primeiro pedido.")
         return
 
     search = st.text_input(
