@@ -616,10 +616,7 @@ with st.sidebar:
 
 render_sidebar_account_controls()
 
-with st.sidebar.expander(
-    "📁 Arquivos do Planejamento",
-    expanded=not bool(st.session_state.get("planejamento_relatorio_principal")),
-):
+with st.popover("Importar relatório do pedido"):
     main = st.file_uploader(
         "Relatório de análise parcial do pedido",
         type=["xlsx", "xls", "csv"],
@@ -628,7 +625,7 @@ with st.sidebar.expander(
     )
     if main:
         st.caption("✓ Arquivo principal selecionado")
-    with st.popover("Relatório e modelo"):
+    if st.checkbox("Relatório e modelo", key="planejamento_import_ajuda"):
         st.link_button(
             "Abrir no Metabase",
             "http://metabase.samarc.com.br/question/4277-analise-parcial-de-itens-do-pedido-de-compra?Pedido_Compra=&Desconsiderar_vca_e_ssa=",
@@ -667,7 +664,7 @@ base = base[base['codigo'].ne('') & base['codigo'].ne('nan')].reset_index(drop=T
 
 st.success(f'Relatório reconhecido: {len(base)} produtos.')
 
-with st.sidebar.expander('Dados manuais de filiais · opcional', expanded=False):
+with st.sidebar.popover('Dados manuais de filiais · opcional', use_container_width=True):
     st.caption('M10, M24, M38, M41 e M45 são manuais. M14 a M19 também podem ter necessidade de compra calculada pelos dados manuais e sempre continuam na análise do mínimo da M20.')
     manual_up = st.file_uploader('Importar dados manuais', type=['xlsx','xls','csv'], key='manual')
     st.download_button(
@@ -677,7 +674,7 @@ with st.sidebar.expander('Dados manuais de filiais · opcional', expanded=False)
         mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
 
-with st.sidebar.expander('Pendências para abater · opcional', expanded=False):
+with st.sidebar.popover('Pendências para abater · opcional', use_container_width=True):
     if abater_pendencia:
         st.caption(
             'Importe uma planilha com as colunas **codigo**, **referencia** e **qtd pendente**. '
