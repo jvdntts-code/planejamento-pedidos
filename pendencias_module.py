@@ -867,7 +867,8 @@ def render_pendencias():
         "Importe a relação geral e analise frequência, idade, marcas, criticidade e ajustes dentro do NEXO."
     )
 
-    with st.popover("Importar relação de pendências"):
+    pending_import, pending_settings, pending_space = st.columns([1.3,1.3,2], gap="small")
+    with pending_import.popover("Importar relatório", use_container_width=True):
         uploaded = st.file_uploader(
             "Relação geral de pendências",
             type=["xlsx", "xls", "csv"],
@@ -899,7 +900,7 @@ def render_pendencias():
 
     brands_all = sorted(set(positive["MARCA"]) | set(prefs.get("marcas_sem_pendencia", [])))
 
-    with st.expander("Configuração da análise", expanded=False):
+    with pending_settings.popover("Configurar análise", use_container_width=True):
         a, b = st.columns([1, 1.5])
         grace = a.number_input(
             "Considerar pendência após quantos dias?",
