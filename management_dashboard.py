@@ -204,27 +204,12 @@ def render_decision_center(products, period_days, integer):
     st.caption("Conferências sugeridas · não considera pedidos em aberto nem prazos de entrega.")
 
     a, b, c = st.columns(3)
-    with a:
-        with st.container(border=True):
-            st.metric("Itens em ruptura, risco ou alerta", integer(len(findings["availability"])))
-            st.caption(
-                f"{integer(findings['availability_ab'])} pertencem às curvas A/B. "
-                "Verifique estoque físico e reposições antes de comprar."
-            )
-    with b:
-        with st.container(border=True):
-            st.metric("Itens com cobertura alta ou sem vendas", integer(len(findings["review"])))
-            st.caption(
-                f"{integer(findings['review_units'])} unidades nesses itens. "
-                "A classificação não significa que a compra deva ser bloqueada."
-            )
-    with c:
-        with st.container(border=True):
-            st.metric("Registros com pontos a verificar", integer(len(findings["quality"])))
-            st.caption(
-                "Saldos negativos, códigos repetidos ou preços inexistentes/provisórios, "
-                "quando identificados na base."
-            )
+    a.metric("Ruptura, risco ou alerta", integer(len(findings["availability"])),
+             help=f"{integer(findings['availability_ab'])} nas curvas A/B. Verifique estoque físico e reposições antes de comprar.")
+    b.metric("Cobertura alta ou sem vendas", integer(len(findings["review"])),
+             help=f"{integer(findings['review_units'])} unidades nesses itens. Não implica bloqueio automático de compra.")
+    c.metric("Dados a conferir", integer(len(findings["quality"])),
+             help="Saldos negativos, códigos repetidos ou preços inexistentes/provisórios quando identificados.")
 
     tab_risk, tab_review, tab_quality = st.tabs([
         "Abastecimento", "Cobertura elevada / sem vendas", "Inconsistências"
