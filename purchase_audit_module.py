@@ -267,8 +267,8 @@ def audit(order, quote, invoice, mapping, tolerance=.01, quote_qty=False):
         if qi is not None: used_q.add(qi)
         if ni is not None: used_nf.add(ni)
         flags = []
-        if qi is None: flags.append(qmatch)
-        elif norm(q.get("ref")) and norm(q["ref"]) != norm(p["ref"]):
+        if qi is None and not quote.empty: flags.append(qmatch)
+        elif text_value(q.get("ref")) and norm(q["ref"]) != norm(p["ref"]):
             flags.append("Referência da cotação diferente")
         if ni is None: flags.append("Sem vínculo NF / não faturado a confirmar")
         pprice = p["price"]*(1-p["discount"]/100)
@@ -333,84 +333,260 @@ def export_xlsx(tables):
     return out.getvalue()
 
 
+def br_money(v):
+    if not valid(v):
+        return "—"
+    return "R$ " + f"{v:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def br_qty(v):
+    return f"{v:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".").rstrip("0").rstrip(",")
+
+
+def same_unit(p, n):
+    units = {"P":"PC", "PC":"PC", "PÇ":"PC", "PECAS":"PC", "PECA":"PC", "UN":"PC", "UND":"PC"}
+    a,b = norm(text_value(p)),norm(text_value(n))
+    return bool(a and b and units.get(a,a)==units.get(b,b))
+
+
+def suggested_links(order, invoice):
+    candidates = {i: invoice_candidates(row, invoice) for i,row in order.iterrows()}
+    exact_counts = {}
+    for exact,_ in candidates.values():
+        if len(exact)==1:
+            exact_counts[exact[0]] = exact_counts.get(exact[0],0)+1
+    auto = {i:ex[0] for i,(ex,_) in candidates.items() if len(ex)==1 and exact_counts[ex[0]]==1}
+    used = set(auto.values())
+    suggestions = {}
+    for i,(ex,pr) in candidates.items():
+        if i in auto:
+            continue
+        remaining = [j for j in (ex or pr) if j not in used]
+        if len(remaining)==1:
+            suggestions[i]=remaining[0]
+    counts = {}
+    for j in suggestions.values():
+        counts[j]=counts.get(j,0)+1
+    suggestions = {i:j for i,j in suggestions.items() if counts[j]==1}
+    return auto,suggestions
+
+
+def attendance(order, invoice, mapping, absent, pending):
+    rows=[]
+    for i,p in order.iterrows():
+        requested = p["qty"]
+        ni=mapping.get(i)
+        n=invoice.loc[ni] if ni is not None else {}
+        qty=n.get("qty")
+        missing=extra=covered=None
+        if i in absent:
+            status="Não faturado"
+            qty=0
+            missing=requested
+            extra=covered=0
+        elif ni is None or i in pending:
+            status="Vínculo a revisar"
+        elif not valid(qty) or not valid(requested) or requested<=0 or qty<0 or not same_unit(p["unit"],n.get("unit")):
+            status="Quantidade/unidade a revisar"
+        else:
+            missing=max(requested-qty,0)
+            extra=max(qty-requested,0)
+            covered=min(requested,qty)
+            status="Não faturado" if qty==0 else "Parcial" if missing>0 else "Excesso" if extra>0 else "Integral"
+        rows.append({"Código ERP":p["code"],"Referência":p["ref"],"Descrição":p["desc"],
+                     "Código NF":n.get("code"),"Solicitado":requested,"Faturado":qty,
+                     "Saldo não atendido":missing,"Excesso":extra,"Qtd atendida":covered,
+                     "Atendimento (%)":100*covered/requested if covered is not None and valid(requested) and requested>0 else None,
+                     "Status":status})
+    return pd.DataFrame(rows)
+
+
 def render_auditoria_compras():
     st.title("Auditoria de Compras")
-    st.caption("Pedido × Cotação × Nota Fiscal • conferência de preços, quantidades e impostos")
-    a,b,c = st.columns(3)
-    p = a.file_uploader("Pedido ERP (PDF)", type=["pdf"], key="aud_p")
-    q = b.file_uploader("Cotação (Excel)", type=["xls","xlsx"], key="aud_q")
-    n = c.file_uploader("NF-e (XML ou DANFE PDF)", type=["xml","pdf"], key="aud_n")
-    unlabeled = st.checkbox("Na cotação sem título de preço, confirmar que a coluna J é o preço unitário", value=False, key="aud_col_j")
-    quote_qty = st.checkbox("Comparar quantidade da cotação com pedido (mesma versão comercial)", value=False, key="aud_quote_qty")
-    tolerance = st.number_input("Tolerância de preço unitário (R$)", min_value=0.0, max_value=10.0, value=.01, step=.01, format="%.4f", key="aud_tol")
-    if not all((p,q,n)):
+    st.caption("Confira o atendimento do pedido e as diferenças comerciais e fiscais.")
+    a,b,c=st.columns(3)
+    p=a.file_uploader("Meu pedido (PDF)",type=["pdf"],key="aud_p")
+    q=b.file_uploader("Cotação (opcional)",type=["xls","xlsx"],key="aud_q")
+    n=c.file_uploader("Nota fiscal (XML/PDF)",type=["xml","pdf"],key="aud_n")
+    with st.expander("Configurações de leitura"):
+        unlabeled=st.checkbox("Cotação sem cabeçalho: coluna J é o preço unitário",value=False,key="aud_col_j")
+        quote_qty=st.checkbox("Comparar quantidades da cotação com o pedido",value=False,key="aud_quote_qty")
+        tolerance=st.number_input("Tolerância de preço unitário (R$)",min_value=0.0,max_value=10.0,value=.01,step=.01,format="%.4f",key="aud_tol")
+    if p is None or n is None:
+        st.info("Importe o pedido e a NF para começar.")
         return
-    signature = (p.file_id,q.file_id,n.file_id,unlabeled)
-    if st.button("Ler e conferir documentos", type="primary", key="aud_read"):
+    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled)
+    if st.button("Auditar documentos",type="primary",use_container_width=True,key="aud_read"):
         st.session_state.pop("aud_result",None)
+        st.session_state.pop("aud_confirmed_links",None)
+        st.session_state["aud_run_id"]=st.session_state.get("aud_run_id",0)+1
         try:
-            order, pm, pn = parse_order(p)
-            quote, qn = parse_quote(q, unlabeled)
-            invoice, nm, nn = parse_invoice(n)
-            st.session_state["aud_result"] = (signature,order,quote,invoice,pm,nm,pn+qn+nn)
+            with st.spinner("Lendo e cruzando os documentos..."):
+                order,pm,pn=parse_order(p)
+                quote,qn=parse_quote(q,unlabeled) if q else (pd.DataFrame(columns=COLUMNS),[])
+                invoice,nm,nn=parse_invoice(n)
+                st.session_state["aud_result"]=(signature,order,quote,invoice,pm,nm,pn+qn+nn)
         except Exception as exc:
-            st.error(f"Não foi possível ler todos os documentos: {exc}")
-    result = st.session_state.get("aud_result")
+            st.error(f"Não foi possível ler os documentos: {exc}")
+    result=st.session_state.get("aud_result")
     if not result or result[0]!=signature:
         return
-    _,order,quote,invoice,pm,nm,notes = result
-    x,y,z = st.columns(3)
-    x.metric(f"Pedido {pm['Número']}",len(order))
-    y.metric("Cotação",len(quote))
-    z.metric(f"NF {nm['Número'] or 'sem número extraído'}",len(invoice))
-    st.caption(f"Unidades: pedido {sum(order['qty']):g} · cotação {sum(quote['qty']):g} · NF {sum(invoice['qty']):g}.")
-    if pm["Frete"] and nm["Frete"] and norm(pm["Frete"])!=norm(nm["Frete"]):
-        st.warning(f"Frete divergente: pedido {pm['Frete']} × NF {nm['Frete']}.")
-    pc = {norm(x) for x in pm["CNPJs"] if x}
-    nc = {norm(x) for x in nm["CNPJs"] if x}
-    if pc and nc and len(pc & nc)<2:
-        st.warning("Não foi possível confirmar os dois CNPJs em comum entre pedido e NF.")
+    _,order,quote,invoice,pm,nm,notes=result
+    run=st.session_state.get("aud_run_id",0)
+    auto,suggestions=suggested_links(order,invoice)
+    confirmed=st.session_state.get("aud_confirmed_links")
+    if not confirmed or confirmed[0]!=signature or confirmed[1]!=run:
+        confirmed=(signature,run,auto.copy(),set())
+    mapping=confirmed[2].copy()
+    absent=set(confirmed[3])
+    pending=set(order.index)-set(mapping)-absent
+    pc={norm(x) for x in pm["CNPJs"] if x}
+    nc={norm(x) for x in nm["CNPJs"] if x}
+    document_warning=not pc or not nc or len(pc&nc)<2
+    st.divider()
+    st.markdown(f"### Pedido {pm['Número'] or '—'}  ·  NF {nm['Número'] or '—'}")
+    a,b,c=st.columns(3)
+    a.metric("Valor do pedido",br_money(pm["Total declarado"]))
+    b.metric("Valor da NF",br_money(nm["Total declarado"]))
+    delta=nm["Total declarado"]-pm["Total declarado"] if valid(nm["Total declarado"]) and valid(pm["Total declarado"]) else None
+    c.metric("Diferença total",br_money(delta))
+    if document_warning:
+        st.warning("CNPJs do pedido e da NF não puderam ser conciliados. Confira se os documentos pertencem à mesma compra.")
+    st.subheader("Atendimento do pedido")
+    att=attendance(order,invoice,mapping,absent,pending)
+    review=att["Status"].str.contains("revisar")
+    full=att["Status"].isin(["Integral","Excesso"])
+    partial=att["Status"].eq("Parcial")
+    missing=att["Status"].eq("Não faturado")
+    over=att["Status"].eq("Excesso")
+    requested=sum(v for v in att["Solicitado"] if valid(v))
+    covered=att["Qtd atendida"].sum()
+    pct_items=100*full.sum()/len(att)
+    pct_units=100*covered/requested if requested>0 else 0
+    a,b=st.columns(2)
+    with a:
+        st.metric("Itens integralmente atendidos",f"{pct_items:.1f}%",help="Linhas do pedido com quantidade faturada igual ou superior à solicitada. Excesso não compensa outras faltas.")
+        st.progress(min(1.0,max(0.0,pct_items/100)))
+        st.caption(f"{int(full.sum())} de {len(att)} itens")
+    with b:
+        st.metric("Quantidade atendida",f"{pct_units:.1f}%",help="Soma do menor valor entre quantidade solicitada e faturada por item, dividida pela quantidade solicitada.")
+        st.progress(min(1.0,max(0.0,pct_units/100)))
+        st.caption(f"{br_qty(covered)} de {br_qty(requested)} unidades solicitadas")
+    a,b,c,d=st.columns(4)
+    a.metric("Parcialmente atendidos",int(partial.sum()))
+    b.metric("Não faturados",int(missing.sum()))
+    c.metric("Com excesso",int(over.sum()))
+    d.metric("A revisar",int(review.sum()))
+    if review.any():
+        st.info("Indicadores provisórios: itens a revisar entram no total solicitado, mas não são classificados como falta nem contam como atendidos até a confirmação.")
+    st.caption(f"Saldo não atendido já identificado: {br_qty(att['Saldo não atendido'].sum())} un. · Excesso identificado: {br_qty(att['Excesso'].sum())} un. · Não representa conferência física.")
+    # Revisão em lote; correspondências exatas não exigem confirmação individual.
+    labels={j:f"{j+1} · {text_value(row['code'])} | {text_value(row['desc'])}" for j,row in invoice.iterrows()}
+    none_label="A revisar"
+    absent_label="Não faturado (confirmado)"
+    options=[none_label,absent_label]+list(labels.values())
+    reverse={v:k for k,v in labels.items()}
+    with st.expander(f"Revisar vínculos de produtos ({len(pending)} pendentes)",expanded=False):
+        show_all=st.checkbox("Mostrar também os vínculos já confirmados",value=False,key=f"aud_all_{run}")
+        indices=list(order.index) if show_all else sorted(pending)
+        if not indices:
+            st.success("Nenhuma referência pendente de confirmação.")
+        else:
+            initial=[]
+            for i in indices:
+                row=order.loc[i]
+                chosen=absent_label if i in absent else labels.get(mapping.get(i),labels.get(suggestions.get(i),none_label))
+                initial.append({"Linha":i,"Código ERP":row["code"],"Referência":row["ref"],"Descrição":row["desc"],
+                                "Qtd pedido":row["qty"],"Produto da NF":chosen})
+            editor=st.data_editor(pd.DataFrame(initial),hide_index=True,use_container_width=True,
+                disabled=["Linha","Código ERP","Referência","Descrição","Qtd pedido"],
+                column_config={"Linha":None,"Produto da NF":st.column_config.SelectboxColumn("Produto da NF",options=options,required=True,width="large")},
+                key=f"aud_editor_{run}_{show_all}_{tuple(indices)}")
+            st.caption("Sugestões não exatas são apenas propostas. Confirme em lote após revisar. Use 'Não faturado' somente se o item realmente não estiver na NF.")
+            if st.button("Confirmar vínculos revisados",key=f"aud_apply_{run}_{show_all}"):
+                newmap=mapping.copy()
+                newabsent=absent.copy()
+                for row in editor.to_dict("records"):
+                    i=row["Linha"]
+                    choice=row["Produto da NF"]
+                    newmap.pop(i,None)
+                    newabsent.discard(i)
+                    if choice==absent_label: newabsent.add(i)
+                    elif choice in reverse: newmap[i]=reverse[choice]
+                if len(set(newmap.values()))!=len(newmap):
+                    st.error("Uma linha da NF foi atribuída a mais de um produto. Corrija os vínculos.")
+                else:
+                    st.session_state["aud_confirmed_links"]=(signature,run,newmap,newabsent)
+                    st.rerun()
+    # Nunca incluir uma sugestão não confirmada no impacto financeiro.
+    safe_mapping={i:j for i,j in mapping.items() if not review.loc[i]}
+    report,qextra=audit(order,quote,invoice,safe_mapping,tolerance,quote_qty)
+    report.loc[:len(att)-1,"Atendimento"]=att["Status"].values
+    report.loc[:len(att)-1,"Saldo não atendido"]=att["Saldo não atendido"].values
+    report.loc[:len(att)-1,"Excesso"]=att["Excesso"].values
+    report.loc[:len(att)-1,"Atendimento (%)"]=att["Atendimento (%)"].values
+    for i in absent:
+        report.loc[i,"Qtd NF"]=0
+        report.loc[i,"Dif. qtd NF"]=-order.loc[i,"qty"]
+        report.loc[i,"Situação"]=str(report.loc[i,"Situação"]).replace("Sem vínculo NF / não faturado a confirmar","Não faturado (confirmado)")
+    # Para itens vinculados mas com unidade incompatível, não apresente o cálculo como verificado.
+    for i in set(mapping)-set(safe_mapping):
+        report.loc[i,"Situação"]="Unidade/quantidade a revisar; impacto não calculado"
+    st.divider()
+    st.subheader("Central de divergências")
+    price_cols=["Código ERP","Referência","Unitário pedido líquido","Unitário cotação","Unitário NF","Dif. NF x pedido","Dif. NF x cotação","Impacto preço NF x pedido"]
+    price_flags=report["Situação"].str.contains("Preço ",regex=False,na=False)
+    fiscal_flags=report["Situação"].str.contains(r"IPI |ICMS |NCM ",regex=True,na=False)
+    tabs=st.tabs([f"Não atendidos ({int((partial|missing).sum())})",f"Excessos ({int(over.sum())})",f"Preços ({int(price_flags.sum())})",f"Fiscal ({int(fiscal_flags.sum())})","Outros","Todos os itens"])
+    cols=["Código ERP","Referência","Descrição","Solicitado","Faturado","Saldo não atendido","Excesso","Atendimento (%)","Status"]
+    def display(df,empty):
+        if df.empty: st.caption(empty)
+        else: st.dataframe(df,hide_index=True,use_container_width=True)
+    with tabs[0]:
+        display(att.loc[partial|missing,cols],"Nenhum item não atendido identificado nos vínculos confirmados.")
+        if review.any(): st.caption(f"{int(review.sum())} itens ainda precisam de revisão; não foram classificados como falta.")
+    with tabs[1]:
+        display(att.loc[over,cols],"Nenhum excesso identificado nos vínculos confirmados.")
+        extra_nf=invoice.loc[~invoice.index.isin(mapping.values())]
+        if not extra_nf.empty:
+            with st.expander("Itens da NF sem vínculo (possíveis extras)"):
+                st.dataframe(extra_nf[["code","desc","qty","price"]],hide_index=True,use_container_width=True)
+    with tabs[2]:
+        st.metric("Impacto líquido das diferenças de preço identificadas",br_money(report.loc[price_flags,"Impacto preço NF x pedido"].sum()))
+        display(report.loc[price_flags,price_cols],"Nenhuma diferença de preço identificada nos campos comparáveis.")
+        if q is None: st.caption("Cotação não informada.")
+        elif quote["price"].isna().all(): st.caption("Preço da cotação não reconhecido. Confira as configurações de leitura.")
+    with tabs[3]:
+        st.metric("IPI faturado nos itens extraídos",br_money(invoice["ipi_value"].sum()))
+        display(report.loc[fiscal_flags,["Código ERP","Referência","IPI pedido (%)","IPI cotação (%)","IPI NF (%)","Valor IPI NF","ICMS cotação (%)","ICMS NF (%)","NCM cotação","NCM NF","Situação"]],"Nenhuma diferença fiscal identificada nos campos comparáveis.")
+        st.caption("A ausência de divergência não comprova a correção legal da tributação.")
+    with tabs[4]:
+        if pm["Frete"] and nm["Frete"] and norm(pm["Frete"])!=norm(nm["Frete"]):
+            st.warning(f"Frete divergente: pedido {pm['Frete']} × NF {nm['Frete']}.")
+        else: st.caption("Frete: "+str(pm["Frete"] or "não extraído")+" × "+str(nm["Frete"] or "não extraído"))
+        display(att.loc[review,cols],"Nenhum atendimento pendente de revisão.")
+        if not qextra.empty:
+            with st.expander(f"Cotação sem vínculo com pedido ({len(qextra)})"):
+                st.dataframe(qextra,hide_index=True,use_container_width=True)
+    with tabs[5]:
+        display(att[cols],"Sem dados.")
     if notes:
-        with st.expander("Avisos da leitura", expanded=True):
+        with st.expander(f"Avisos de leitura ({len(notes)})"):
             for note in notes: st.write(note)
-    st.subheader("Vínculo dos produtos da NF")
-    st.caption("Referência exata: preenchida automaticamente se única. Sugestões por prefixo numérico devem ser revisadas; não se usa o preço ou a quantidade para adivinhar a identidade.")
-    mapping = {}
-    ambiguous = False
-    for i, row in order.iterrows():
-        exact, probable = invoice_candidates(row,invoice)
-        suggested = exact[0] if len(exact)==1 else probable[0] if not exact and len(probable)==1 else None
-        if len(exact)!=1: ambiguous=True
-        options = [None]+invoice.index.tolist()
-        mapping[i] = st.selectbox(f"{row['code']} · {row['ref']} · {row['desc']}",
-            options,index=options.index(suggested),format_func=lambda j: "Sem vínculo confirmado" if j is None else f"{invoice.loc[j,'code']} · {invoice.loc[j,'desc']}",
-            key=f"aud_map_{signature}_{i}",help="Correspondência exata sugerida." if len(exact)==1 else "Conferir referência: sugestão não é equivalência comprovada.")
-    assigned = [j for j in mapping.values() if j is not None]
-    if len(assigned)!=len(set(assigned)):
-        st.error("A mesma linha da NF foi vinculada mais de uma vez. Corrija antes de auditar.")
-        return
-    confirmed = st.checkbox("Conferi os vínculos, unidades de medida e a base dos preços; os documentos são da mesma negociação ou estão sendo comparados para revisão.", key=f"aud_confirm_{signature}")
-    if not confirmed:
-        st.info("Confirme os vínculos para visualizar a auditoria. Itens sem vínculo permanecem sinalizados.")
-        return
-    report, qextra = audit(order,quote,invoice,mapping,tolerance,quote_qty)
-    matched = report["Código ERP"].notna() & report["Código NF"].notna()
-    divergences = report["Situação"].ne("Sem divergências nos campos comparáveis")
-    a,b,c,d = st.columns(4)
-    a.metric("Vínculos pedido × NF",int(matched.sum()))
-    b.metric("Linhas com apontamentos",int(divergences.sum()))
-    c.metric("Impacto preço (líquido)",f"R$ {report.loc[matched,'Impacto preço NF x pedido'].sum():,.2f}")
-    d.metric("Cotação sem vínculo",len(qextra))
-    st.caption("Impacto preço considera somente linhas vinculadas e quantidade faturada; não soma IPI, frete ou diferenças de quantidade. Sem vínculo não equivale a erro confirmado.")
-    only = st.checkbox("Mostrar somente apontamentos", value=True, key="aud_only")
-    st.dataframe(report.loc[divergences] if only else report,hide_index=True,use_container_width=True)
-    with st.expander("Itens da cotação sem vínculo com pedido"):
-        st.dataframe(qextra,hide_index=True,use_container_width=True)
-    with st.expander("Dados originais extraídos"):
+        st.caption("Confira avisos de extração antes de usar a auditoria como definitiva.")
+    with st.expander("Documentos extraídos"):
         st.write("Pedido");st.dataframe(order,hide_index=True)
         st.write("Cotação");st.dataframe(quote,hide_index=True)
         st.write("NF");st.dataframe(invoice,hide_index=True)
-    summary = pd.DataFrame([{"Documento":"Pedido",**{k:v for k,v in pm.items() if k!="CNPJs"}},{"Documento":"NF",**{k:v for k,v in nm.items() if k!="CNPJs"}}])
-    output = export_xlsx({"Auditoria":report,"Cotacao sem vinculo":qextra,"Pedido":order,"Cotacao":quote,"NF":invoice,"Resumo":summary,"Avisos":pd.DataFrame({"Aviso":notes})})
-    st.download_button("Baixar relatório Excel",output,file_name="Auditoria_compras.xlsx",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",type="primary")
-    st.caption("Leitura inicial compatível com o pedido ERP demonstrado, cotação Excel e DANFE de layout equivalente ao exemplo Fortluz; XML recomendado. Não valida juridicamente a tributação nem atesta recebimento físico. Os documentos não são enviados ao GitHub.")
+    summary=pd.DataFrame([{"Indicador":"Itens solicitados","Valor":len(att)},
+        {"Indicador":"Itens integralmente atendidos (%)","Valor":pct_items},
+        {"Indicador":"Quantidade atendida (%)","Valor":pct_units},
+        {"Indicador":"Itens parcialmente atendidos","Valor":int(partial.sum())},
+        {"Indicador":"Itens não faturados","Valor":int(missing.sum())},
+        {"Indicador":"Itens com excesso","Valor":int(over.sum())},
+        {"Indicador":"Itens a revisar","Valor":int(review.sum())},
+        {"Indicador":"Valor pedido","Valor":pm["Total declarado"]},
+        {"Indicador":"Valor NF","Valor":nm["Total declarado"]}])
+    output=export_xlsx({"Resumo":summary,"Atendimento":att,"Nao atendidos":att.loc[partial|missing],"Excessos":att.loc[over],"A revisar":att.loc[review],"Auditoria":report,"Cotacao sem vinculo":qextra,"Pedido":order,"Cotacao":quote,"NF":invoice,"Avisos":pd.DataFrame({"Aviso":notes})})
+    st.download_button("Exportar auditoria em Excel",output,file_name="Auditoria_compras.xlsx",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",type="primary",use_container_width=True)
+    st.caption("Auditoria documental de uma NF por vez. Os documentos não são enviados ao GitHub. Para DANFE de outros layouts, prefira XML.")
