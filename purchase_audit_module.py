@@ -444,19 +444,28 @@ def attendance(order, invoice, mapping, absent, pending):
 def render_auditoria_compras():
     st.title("Auditoria de Compras")
     st.caption("Confira o atendimento do pedido e as diferenças comerciais e fiscais.")
-    a,b,c=st.columns(3)
-    p=a.file_uploader("Meu pedido (PDF)",type=["pdf"],key="aud_p")
-    q=b.file_uploader("Cotação (opcional)",type=["xls","xlsx"],key="aud_q")
-    n=c.file_uploader("Nota fiscal (XML/PDF)",type=["xml","pdf"],key="aud_n")
-    with st.expander("Configurações de leitura"):
-        unlabeled=st.checkbox("Cotação sem cabeçalho: coluna J é o preço unitário",value=False,key="aud_col_j")
-        quote_qty=st.checkbox("Comparar quantidades da cotação com o pedido",value=False,key="aud_quote_qty")
-        tolerance=st.number_input("Tolerância de preço unitário (R$)",min_value=0.0,max_value=10.0,value=.01,step=.01,format="%.4f",key="aud_tol")
-    if p is None or n is None:
-        st.info("Importe o pedido e a NF para começar.")
+    # A barra de ações fica na página; os campos grandes de upload ficam no popover.
+    imports,settings,action,space=st.columns([1.45,1.15,1.45,2])
+    with imports:
+        with st.popover("Importar documentos",use_container_width=True):
+            p=st.file_uploader("Meu pedido (PDF)",type=["pdf"],key="aud_p")
+            n=st.file_uploader("Nota fiscal (XML/PDF)",type=["xml","pdf"],key="aud_n")
+            q=st.file_uploader("Cotação (opcional)",type=["xls","xlsx"],key="aud_q")
+    with settings:
+        with st.popover("Configurações",use_container_width=True):
+            unlabeled=st.checkbox("Cotação sem cabeçalho: coluna J é o preço unitário",value=False,key="aud_col_j")
+            quote_qty=st.checkbox("Comparar quantidades da cotação com o pedido",value=False,key="aud_quote_qty")
+            tolerance=st.number_input("Tolerância de preço unitário (R$)",min_value=0.0,max_value=10.0,value=.01,step=.01,format="%.4f",key="aud_tol")
+    ready=p is not None and n is not None
+    with action:
+        execute=st.button("Auditar",type="primary",use_container_width=True,key="aud_read",disabled=not ready)
+    with space:
+        st.caption(f"{sum(x is not None for x in (p,n,q))}/3 documentos · cotação opcional")
+    if not ready:
+        st.caption("Selecione o pedido e a nota fiscal em Importar documentos.")
         return
     signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled)
-    if st.button("Auditar documentos",type="primary",use_container_width=True,key="aud_read"):
+    if execute:
         st.session_state.pop("aud_result",None)
         st.session_state.pop("aud_confirmed_links",None)
         st.session_state["aud_run_id"]=st.session_state.get("aud_run_id",0)+1
