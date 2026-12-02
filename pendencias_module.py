@@ -874,10 +874,8 @@ def render_pendencias():
             type=["xlsx", "xls", "csv"],
             key="pending_general_file_v1",
         )
-        if uploaded:
-            st.caption("✓ Relatório selecionado")
     if not uploaded:
-        st.info("Importe a relação bruta de pendências para iniciar a análise.")
+        st.caption("Selecione a base em Importar relatório.")
         return
 
     try:
@@ -948,8 +946,8 @@ def render_pendencias():
 
     analyzed = _pending_classify(positive, grace, ignore_month, no_pending)
 
-    st.markdown("### Filtros")
-    f1, f2, f3 = st.columns([1.2, 1.2, 1])
+    with pending_space.popover("Filtros", use_container_width=True):
+        f1 = f2 = f3 = st.container()
     selected_brands = f1.multiselect(
         "Marcas",
         sorted(analyzed["MARCA"].unique().tolist()),
@@ -973,14 +971,7 @@ def render_pendencias():
         key="pending_search_v1",
     ).strip()
 
-    if selected_brands:
-        st.caption(
-            "Marcas em análise: " + ", ".join(selected_brands)
-        )
-    else:
-        st.caption(
-            f"Marcas em análise: todas as {len(brands_all)} marcas presentes na base."
-        )
+    st.caption("Marcas: " + ", ".join(selected_brands) if selected_brands else f"Todas as marcas ({len(brands_all)})")
 
     filtered = analyzed.copy()
     if selected_brands:
@@ -998,7 +989,6 @@ def render_pendencias():
 
     management = filtered[filtered["GERENCIAL"]].copy()
 
-    st.markdown("### Visão geral")
     k1, k2, k3, k4, k5, k6 = st.columns(6)
     k1.metric("Peças em aberto", f"{filtered['PENDENTE'].sum():,.0f}".replace(",", "."))
     k2.metric("Pendência gerencial", f"{management['PENDENTE'].sum():,.0f}".replace(",", "."))
@@ -1124,7 +1114,7 @@ def render_pendencias():
 
     with tabs[3]:
         if not no_pending:
-            st.info("Cadastre acima as marcas que não mantêm pendência.")
+            st.info("Cadastre as marcas em Configurar análise.")
         elif adjust.empty:
             st.success("Nenhum saldo para ajuste com as regras atuais.")
         else:
