@@ -1267,26 +1267,17 @@ def _render_order_detail(order_data, ciclo_meses, library):
             "Confira a tabela antes de continuar."
         )
 
+    st.subheader(header.get("Fornecedor") or "Fornecedor não identificado")
+    st.caption(f"Pedido {header.get('Pedido') or '—'} · {header.get('Data Pedido') or 'Data não identificada'}")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Pedido", header.get("Pedido") or "—")
-    c2.metric("Fornecedor", header.get("Fornecedor") or "—")
-    c3.metric("Valor do pedido", money_br(header.get("Valor Pedido", 0)))
-    c4.metric("Itens", int(header.get("Itens", 0)))
-
-    c5, c6, c7, c8 = st.columns(4)
-    c5.metric("Data do pedido", header.get("Data Pedido") or "—")
+    c1.metric("Valor do pedido", money_br(header.get("Valor Pedido", 0)),
+              help=f"Valor calculado pelos itens: {money_br(header.get('Valor Calculado Itens', 0))}")
+    c2.metric("Itens", int(header.get("Itens", 0)))
+    c3.metric("Quantidade total", f"{header.get('Quantidade Total', 0):,.0f}".replace(",", "."))
     next_cycle = header.get("Proxima Compra")
-    c6.metric(
+    c4.metric(
         f"Próxima compra ({int(ciclo_meses)} {'mês' if int(ciclo_meses) == 1 else 'meses'})",
         next_cycle.strftime("%d/%m/%Y") if next_cycle is not None else "—",
-    )
-    c7.metric(
-        "Quantidade total",
-        f"{header.get('Quantidade Total', 0):,.0f}".replace(",", "."),
-    )
-    c8.metric(
-        "Valor calculado pelos itens",
-        money_br(header.get("Valor Calculado Itens", 0)),
     )
 
     _, alert_text, alert_level = _purchase_alert(
