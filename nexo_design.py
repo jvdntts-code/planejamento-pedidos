@@ -1,0 +1,161 @@
+"""Identidade visual compartilhada do NEXO; sem regras de negócio."""
+import streamlit as st
+
+CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+html, body, .stApp, .stApp button, .stApp input, .stApp textarea,
+.stApp select, .stApp label, [data-testid="stSidebar"] {
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+}
+.block-container {
+    max-width: 1680px; padding: 1.1rem 2rem 2.5rem;
+}
+[data-testid="stHeader"] {background: transparent;}
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] {gap: .7rem;}
+h1,h2,h3 {letter-spacing:-.035em; font-weight:700;}
+h1 {font-size:clamp(1.55rem,2.5vw,2rem); line-height:1.2; padding:.15rem 0 .4rem;}
+h2 {font-size:1.3rem; padding:.3rem 0;}
+h3 {font-size:1.05rem; padding:.25rem 0;}
+[data-testid="stMarkdownContainer"] p {line-height:1.48;}
+[data-testid="stCaptionContainer"] {font-size:.79rem; line-height:1.45;}
+[data-testid="stSidebar"] {border-right:1px solid rgba(148,163,184,.18);}
+[data-testid="stSidebarContent"] {padding-top:.35rem;}
+[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap:.35rem;}
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {margin-bottom:.15rem;}
+.nexo-brand {padding:.55rem .3rem .85rem; border-bottom:1px solid rgba(148,163,184,.24); margin-bottom:.35rem;}
+.nexo-brand-line {display:flex; align-items:center; gap:.65rem;}
+.nexo-mark {display:grid; place-items:center; width:36px; height:36px; background:#2563eb;
+    color:#fff; border-radius:9px; font-size:19px; font-weight:800; letter-spacing:-.07em;}
+.nexo-title {font-size:1.45rem; font-weight:800; letter-spacing:-.065em; line-height:1;}
+.nexo-by {font-size:.65rem; opacity:.65; font-weight:500; margin-left:.35rem;}
+.nexo-subtitle {font-size:.66rem; letter-spacing:.025em; opacity:.7; margin-top:.45rem;}
+.nexo-nav-group {font-size:.62rem; letter-spacing:.09em; font-weight:700;
+    opacity:.65; margin:.55rem .25rem .12rem; text-transform:uppercase;}
+[class*="st-key-nexo_nav_"] button {justify-content:flex-start; min-height:2.05rem;
+    font-size:.79rem; font-weight:550; padding:.32rem .55rem; border-radius:6px; text-align:left;}
+[class*="st-key-nexo_nav_"] button p {font-size:.79rem; margin:0;}
+[class*="st-key-nexo_nav_"] button[kind="secondary"] {border-color:transparent; background:transparent;}
+[class*="st-key-nexo_nav_"] button[kind="secondary"]:hover {background:rgba(148,163,184,.13); border-color:transparent;}
+[class*="st-key-nexo_nav_"] button[kind="primary"] {background:#2563eb; border-color:#2563eb; color:#fff;}
+.nexo-sidebar-spacer {height:.55rem; border-top:1px solid rgba(148,163,184,.22); margin-top:.65rem;}
+.nexo-sidebar-account {font-size:.78rem; font-weight:650; opacity:.88;}
+[data-testid="stMetric"] {border:1px solid rgba(148,163,184,.24);
+    border-radius:8px; padding:10px 13px; background:rgba(148,163,184,.035);}
+[data-testid="stMetricLabel"] {font-size:.75rem; opacity:.8;}
+[data-testid="stMetricValue"] {font-size:clamp(1.1rem,1.8vw,1.65rem); font-weight:700;
+    letter-spacing:-.04em; font-variant-numeric:tabular-nums;}
+[data-testid="stMetricDelta"] {font-size:.76rem;}
+.stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] button {
+    border-radius:7px; box-shadow:none; min-height:2.15rem; font-weight:600; font-size:.84rem;
+}
+[data-testid="stFileUploaderDropzone"] {padding:.65rem .8rem; border-radius:7px;}
+[data-testid="stFileUploaderDropzone"] button {font-size:.79rem;}
+[data-testid="stExpander"], [data-testid="stForm"],
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius:8px; box-shadow:none;}
+[data-testid="stExpander"] summary {padding:.45rem .7rem;}
+[data-testid="stDataFrame"], [data-testid="stTable"] {border-radius:7px; overflow:hidden;}
+[data-testid="stTabs"] [role="tablist"] {gap:.2rem;}
+[data-testid="stTabs"] button[role="tab"] {font-size:.82rem; font-weight:600; padding:.35rem .6rem;}
+[data-testid="stAlert"] {border-radius:7px; padding:.5rem .7rem;}
+[data-testid="stProgress"] {margin:.05rem 0;}
+hr {margin:.65rem 0; opacity:.45;}
+.nexo-hero {padding:.5rem 0 1rem; margin-bottom:.25rem; border-bottom:1px solid rgba(148,163,184,.24);}
+.nexo-hero h1 {margin:.2rem 0; font-size:2rem;}
+.nexo-hero p {margin:.3rem 0 0; font-size:.87rem; opacity:.74;}
+.nexo-eyebrow {font-size:.67rem; font-weight:700; letter-spacing:.11em; color:#64748b;}
+.nexo-home-title {font-size:.93rem; font-weight:700; margin:0;}
+.nexo-home-description {font-size:.78rem; opacity:.73; line-height:1.45; margin:.25rem 0 .15rem;}
+.nexo-home-import {font-size:.68rem; opacity:.65; margin-top:.2rem;}
+.nexo-module-caption {font-size:.7rem; color:#64748b; font-weight:550; letter-spacing:.02em;}
+@media (max-width: 768px) {
+    .block-container {padding:1rem .8rem 2rem;}
+    .nexo-hero h1 {font-size:1.65rem;}
+    [data-testid="stMetric"] {padding:8px 10px;}
+}
+</style>
+"""
+
+# Cada entrada mantém o identificador de navegação original do app.
+GROUPS = [
+    ("Workspace", [
+        ("Início", "Visão geral", "◈", "", ""),
+    ]),
+    ("Planejamento", [
+        ("Planejamento de Pedido", "Planejar compras", "▤", "Análise parcial do pedido", "Reposição por filial e quantidade sugerida."),
+        ("Análise de Linha", "Análise de linha", "▦", "Produtos por marca + vendas", "Cobertura, curva ABC e rupturas."),
+        ("Análise de Sell-out", "Sell-out", "↗", "Relatórios mensais de vendas", "Evolução de vendas por loja e marca."),
+    ]),
+    ("Operações", [
+        ("Gestão de Pedidos", "Gestão de pedidos", "▣", "Pedidos em PDF", "Pedidos, fornecedores e histórico."),
+        ("Análise de Pendências", "Pendências", "◷", "Relação geral de pendências", "Atrasos e prioridades de acompanhamento."),
+        ("Auditoria de Compras", "Auditoria de compras", "✓", "Pedido + NF; cotação opcional", "Atendimento e divergências de faturamento."),
+    ]),
+    ("Ferramentas", [
+        ("Consolidação de Preços", "Consolidar preços", "≡", "Listas ZM em Excel ou ZIP", "Base para PROCV e condições comerciais."),
+        ("Minhas Tarefas", "Minhas tarefas", "☷", "Agenda pessoal", "Acompanhe prazos e atividades."),
+    ]),
+]
+
+def apply_design():
+    st.markdown(CSS, unsafe_allow_html=True)
+
+def visible_groups(is_admin):
+    return [(group, [item for item in items if is_admin or item[0] != "Minhas Tarefas"])
+            for group, items in GROUPS]
+
+def navigate(name):
+    st.session_state["nexo_pagina"] = name
+
+def render_navigation(is_admin):
+    groups = visible_groups(is_admin)
+    allowed = {item[0] for _, items in groups for item in items}
+    page = st.session_state.get("nexo_pagina", "Início")
+    if page not in allowed:
+        page = "Início"
+        st.session_state["nexo_pagina"] = page
+    st.sidebar.markdown("""
+    <div class="nexo-brand">
+        <div class="nexo-brand-line"><div class="nexo-mark">N</div>
+        <div><div class="nexo-title">NEXO<span class="nexo-by">by JVN</span></div>
+        <div class="nexo-subtitle">Inteligência em compras</div></div></div>
+    </div>
+    """, unsafe_allow_html=True)
+    for gi,(group,items) in enumerate(groups):
+        st.sidebar.markdown(f'<div class="nexo-nav-group">{group}</div>',unsafe_allow_html=True)
+        for ii,(name,label,icon,_,_) in enumerate(items):
+            st.sidebar.button(f"{icon}  {label}", key=f"nexo_nav_{gi}_{ii}",
+                type="primary" if page==name else "secondary", use_container_width=True,
+                on_click=navigate,args=(name,))
+    return page
+
+def render_home(is_admin):
+    st.markdown("""
+    <div class="nexo-hero">
+        <div class="nexo-eyebrow">WORKSPACE / VISÃO GERAL</div>
+        <h1>Central de compras</h1>
+        <p>Planeje, acompanhe e audite suas compras em um único lugar.</p>
+    </div>
+    """,unsafe_allow_html=True)
+    st.markdown("### Acesso rápido")
+    for col,(name,label) in zip(st.columns(4),[
+        ("Planejamento de Pedido","Nova compra"),
+        ("Auditoria de Compras","Nova auditoria"),
+        ("Consolidação de Preços","Consolidar preços"),
+        ("Análise de Linha","Analisar estoque")]):
+        col.button(label,key=f"nexo_quick_{name}",type="primary" if name=="Auditoria de Compras" else "secondary",
+                   use_container_width=True,on_click=navigate,args=(name,))
+    st.markdown("### Módulos")
+    for group,items in visible_groups(is_admin)[1:]:
+        st.markdown(f'<div class="nexo-nav-group">{group}</div>',unsafe_allow_html=True)
+        for start in range(0,len(items),3):
+            for col,item in zip(st.columns(3),items[start:start+3]):
+                name,label,icon,source,description=item
+                with col:
+                    with st.container(border=True):
+                        st.markdown(f'<div class="nexo-home-title">{icon} &nbsp;{label}</div>'
+                                    f'<div class="nexo-home-description">{description}</div>'
+                                    f'<div class="nexo-home-import">{source}</div>',unsafe_allow_html=True)
+                        st.button("Abrir módulo",key=f"nexo_home_{name}",use_container_width=True,
+                                  on_click=navigate,args=(name,))
+    st.caption("Os indicadores operacionais são exibidos no respectivo módulo após a leitura dos dados.")
