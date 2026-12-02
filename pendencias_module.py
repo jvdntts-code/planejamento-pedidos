@@ -867,10 +867,7 @@ def render_pendencias():
         "Importe a relação geral e analise frequência, idade, marcas, criticidade e ajustes dentro do NEXO."
     )
 
-    with st.sidebar.expander(
-        "📁 Relação de Pendências",
-        expanded=not bool(st.session_state.get("pending_general_file_v1")),
-    ):
+    with st.popover("Importar relação de pendências"):
         uploaded = st.file_uploader(
             "Relação geral de pendências",
             type=["xlsx", "xls", "csv"],
