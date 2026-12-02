@@ -18,172 +18,17 @@ from auth_module import require_login, is_legacy_owner, render_sidebar_account_c
 
 st.set_page_config(page_title="NEXO | by JVN", page_icon="◆", layout="wide")
 
+# Identidade visual aplicada também antes do login.
+from nexo_design import apply_design, render_navigation, render_home
+
+apply_design()
 AUTH_STATE = require_login()
 
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap');
-html, body, .stApp, .stApp button, .stApp input, .stApp textarea,
-.stApp select, .stApp label, [data-testid="stSidebar"] {
-    font-family: 'DM Sans', system-ui, -apple-system, sans-serif !important;
-}
-.block-container {max-width: 1480px; padding-top: 1.6rem; padding-bottom: 3rem;}
-h1, h2, h3 {letter-spacing: -.035em !important; font-weight: 750 !important;}
-h1 {font-size: clamp(1.8rem, 3vw, 2.35rem) !important;}
-h2 {font-size: 1.45rem !important;}
-h3 {font-size: 1.15rem !important;}
-[data-testid="stSidebar"] {border-right: 1px solid rgba(128,128,128,.15);}
-section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {
-    min-height: 100vh; display: flex; flex-direction: column;
-}
-.nexo-sidebar-spacer {flex:1 1 auto; min-height: 20vh;}
-.nexo-sidebar-account {font-size:.78rem; opacity:.7; margin:0 0 8px 2px;}
-.nexo-brand {padding: 10px 4px 20px; border-bottom:1px solid rgba(128,128,128,.16); margin-bottom:16px;}
-.nexo-title {font-size:1.7rem; line-height:1; font-weight:800; letter-spacing:-.065em;}
-.nexo-by {font-size:.72rem; opacity:.62; margin-left:7px; letter-spacing:.02em;}
-.nexo-subtitle {font-size:.75rem; opacity:.7; margin-top:10px;}
-[data-testid="stSidebar"] [role="radiogroup"] {gap: .25rem;}
-[data-testid="stSidebar"] [role="radiogroup"] label {
-    padding: .5rem .6rem; border-radius: 9px; transition: background .15s ease;
-}
-[data-testid="stSidebar"] [role="radiogroup"] label:hover {background:rgba(128,128,128,.09);}
-[data-testid="stMetric"] {
-    border:1px solid rgba(128,128,128,.17); border-radius:13px;
-    padding:16px 18px; background:rgba(128,128,128,.035);
-}
-[data-testid="stMetricLabel"] {font-size:.83rem; opacity:.8;}
-[data-testid="stMetricValue"] {font-weight:750; letter-spacing:-.04em;}
-.stButton > button, .stDownloadButton > button {
-    border-radius:9px !important; box-shadow:none !important; font-weight:650 !important;
-}
-div[data-testid="stExpander"], [data-testid="stForm"] {
-    border:1px solid rgba(128,128,128,.17); border-radius:12px; box-shadow:none;
-}
-[data-testid="stDataFrame"] {border-radius:10px; overflow:hidden;}
-[data-testid="stTabs"] [role="tablist"] {gap:.4rem;}
-[data-testid="stTabs"] button[role="tab"] {font-weight:600;}
-.nexo-hero {padding:12px 0 24px; margin-bottom:18px; border-bottom:1px solid rgba(128,128,128,.16);}
-.nexo-hero h1 {margin:0; font-size:2.45rem !important; letter-spacing:-.065em !important;}
-.nexo-hero p {margin:9px 0 0; opacity:.7; font-size:.94rem;}
-.nexo-eyebrow {font-size:.72rem; letter-spacing:.12em; font-weight:750; opacity:.65; margin-bottom:10px;}
-.nexo-card {padding:21px 22px; border:1px solid rgba(128,128,128,.17); border-radius:14px;
-    background:rgba(128,128,128,.025); min-height:150px; margin-bottom:12px;}
-.nexo-card-title {font-weight:750; font-size:1.03rem; letter-spacing:-.02em; margin-bottom:10px;}
-.nexo-card-text {opacity:.72; font-size:.88rem; line-height:1.6;}
-.nexo-section-caption {opacity:.7; font-size:.87rem; margin-bottom:16px;}
-@media (max-width: 768px) {
-    .block-container {padding:1rem .8rem 2rem;}
-    .nexo-hero h1 {font-size:1.95rem !important;}
-    .nexo-card {min-height:0; padding:17px;}
-}
-</style>
-""", unsafe_allow_html=True)
-
-st.sidebar.markdown(
-    """
-    <div class="nexo-brand">
-        <div><span class="nexo-title">NEXO</span><span class="nexo-by">by JVN</span></div>
-        <div class="nexo-subtitle">Gestão • Planejamento • Inteligência</div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-st.sidebar.markdown("### Módulos")
-
 IS_ADMIN = is_legacy_owner()
-MENU_ITEMS = [
-    "Início",
-    "Planejamento de Pedido",
-    "Análise de Linha",
-    "Análise de Sell-out",
-    "Análise de Pendências",
-    "Gestão de Pedidos",
-    "Consolidação de Preços",
-    "Auditoria de Compras",
-]
-if IS_ADMIN:
-    MENU_ITEMS.append("Minhas Tarefas")
-
-pagina = st.sidebar.radio(
-    "Escolha a área",
-    MENU_ITEMS,
-    label_visibility="collapsed",
-    key="nexo_pagina",
-)
-
-def _abrir_modulo(nome):
-    st.session_state["nexo_pagina"] = nome
-
+pagina = render_navigation(IS_ADMIN)
 
 def render_inicio():
-    st.markdown(
-        """
-        <div class="nexo-hero">
-            <div class="nexo-eyebrow">CENTRAL DE GESTÃO</div>
-            <h1>NEXO <span style="font-size:.9rem;opacity:.55;letter-spacing:0">by JVN</span></h1>
-            <p>Comece pela origem dos dados. Escolha o relatório e veja o que pode ser analisado, sem procurar planilhas por todo o sistema.</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.markdown("### Qual informação você quer analisar?")
-    st.caption(
-        "Cada caminho tem uma importação própria porque os arquivos possuem formatos "
-        "diferentes. Os indicadores aparecem no módulo correspondente após o processamento."
-    )
-    caminhos = [
-        (
-            "Análise de Linha", "Lista de Produtos por Marca + Vendas Produtos (preços)",
-            "Cobertura, Curva ABC, rupturas, itens sem giro e projeção de estoque."
-        ),
-        (
-            "Planejamento de Pedido", "Análise parcial de itens do pedido de compra",
-            "Necessidade de reposição por filial, condições e quantidade sugerida."
-        ),
-        (
-            "Análise de Sell-out", "Relatórios mensais de vendas",
-            "Variação de vendas, desempenho por loja e marca, evolução por período."
-        ),
-        (
-            "Análise de Pendências", "Relação geral de pendências",
-            "Atrasos, pendências críticas, marcas e ajustes necessários."
-        ),
-        (
-            "Gestão de Pedidos", "Pedidos de fornecedores em PDF",
-            "Pedidos registrados, fornecedores, recebimentos e histórico."
-        ),
-        (
-            "Consolidação de Preços", "Listas de preços ZM em Excel ou ZIP",
-            "Base única para PROCV por código EDI ou NFE, com conferência e exportação."
-        ),
-        (
-            "Auditoria de Compras", "Pedido ERP + cotação Excel + NF-e XML/PDF",
-            "Compare preços, quantidades e tributos com correspondências revisáveis e exportação de divergências."
-        ),
-    ]
-    for start in range(0, len(caminhos), 2):
-        cols = st.columns(2, gap="medium")
-        for col, (nome, origem, resultado) in zip(cols, caminhos[start:start + 2]):
-            with col:
-                with st.container(border=True):
-                    st.markdown(f"**{nome}**")
-                    st.caption(f"**Importação:** {origem}")
-                    st.write(resultado)
-                    st.button(
-                        "Abrir importação e análise",
-                        key=f"inicio_ir_{start}_{nome}",
-                        on_click=_abrir_modulo,
-                        args=(nome,),
-                        use_container_width=True,
-                    )
-    if IS_ADMIN:
-        st.caption("Minhas Tarefas continua disponível no menu lateral.")
-    st.info(
-        "Os relatórios não são intercambiáveis entre módulos. "
-        "Dados financeiros e classificações só são confiáveis quando a importação "
-        "contém os campos necessários e o período de vendas está atualizado."
-    )
+    render_home(IS_ADMIN)
 
 
 def render_em_construcao(titulo, descricao):
