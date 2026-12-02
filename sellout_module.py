@@ -832,7 +832,8 @@ def render_sellout():
             "GITHUB_DATA_REPO e GITHUB_TOKEN nos Secrets do Streamlit."
         )
 
-    with st.popover("Importar relatórios de sell-out"):
+    sell_import, sell_filter, sell_space = st.columns([1.4,1.2,2], gap="small")
+    with sell_import.popover("Importar relatórios", use_container_width=True):
         st.caption(
             "Envie um ou vários relatórios XLSX, XLS ou CSV. Os arquivos são consolidados "
             "automaticamente. Ao importar novamente uma marca e um mês já existentes, "
@@ -883,7 +884,11 @@ def render_sellout():
         return
 
     marcas = sorted(base["brand"].replace("", "VOX").unique())
-    marca = st.selectbox("Marca", marcas, key="sellout_marca_selecionada") if len(marcas) > 1 else marcas[0]
+    with sell_filter.popover("Marca e período", use_container_width=True):
+        marca = st.selectbox("Marca", marcas, key="sellout_marca_selecionada") if len(marcas) > 1 else marcas[0]
+        if len(marcas) == 1:
+            st.caption(f"Marca: {marca}")
+        filter_box = st.container()
     st.markdown(f"### Marca analisada: {marca}")
     df = base[base["brand"].eq(marca)].copy()
     meses_disponiveis = set(zip(df["year"].astype(int), df["month"].astype(int)))
@@ -894,7 +899,7 @@ def render_sellout():
         f"{_numero_br(len(meses_disponiveis))} mês(es) com dados."
     )
 
-    c1, c2, c3 = st.columns([1, 1.35, 1.7])
+    c1 = c2 = c3 = filter_box
     periodicidade = c1.selectbox("Periodicidade", PERIODICIDADES, key="sellout_periodicidade")
     opcoes = _opcoes_periodo(df, periodicidade)
     if not opcoes:
