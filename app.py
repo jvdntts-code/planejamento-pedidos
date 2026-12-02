@@ -13,6 +13,7 @@ from pendencias_module import render_pendencias
 from orders_module import render_gestao_pedidos
 from tasks_module import render_tasks
 from price_consolidation_module import render_consolidacao_precos
+from purchase_audit_module import render_auditoria_compras
 from auth_module import require_login, is_legacy_owner, render_sidebar_account_controls
 
 st.set_page_config(page_title="NEXO | by JVN", page_icon="◆", layout="wide")
@@ -99,6 +100,7 @@ MENU_ITEMS = [
     "Análise de Pendências",
     "Gestão de Pedidos",
     "Consolidação de Preços",
+    "Auditoria de Compras",
 ]
 if IS_ADMIN:
     MENU_ITEMS.append("Minhas Tarefas")
@@ -154,6 +156,10 @@ def render_inicio():
         (
             "Consolidação de Preços", "Listas de preços ZM em Excel ou ZIP",
             "Base única para PROCV por código EDI ou NFE, com conferência e exportação."
+        ),
+        (
+            "Auditoria de Compras", "Pedido ERP + cotação Excel + NF-e XML/PDF",
+            "Compare preços, quantidades e tributos com correspondências revisáveis e exportação de divergências."
         ),
     ]
     for start in range(0, len(caminhos), 2):
@@ -212,6 +218,11 @@ if pagina == "Gestão de Pedidos":
 
 if pagina == "Consolidação de Preços":
     render_consolidacao_precos()
+    render_sidebar_account_controls()
+    st.stop()
+
+if pagina == "Auditoria de Compras":
+    render_auditoria_compras()
     render_sidebar_account_controls()
     st.stop()
 
