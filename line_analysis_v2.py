@@ -1960,10 +1960,6 @@ def _criteria_errors(criteria):
 
 def render_analise_linha():
     st.title("Análise Gerencial de Linha")
-    st.caption(
-        "Painel executivo com faturamento, estoque, Curva ABC, cobertura, excesso "
-        "e produtos parados — direto do relatório bruto do sistema."
-    )
 
     line_import, line_config, line_brand = st.columns([1.2,1.2,2], gap="small")
     with line_import.popover("Importar relatórios", use_container_width=True):
@@ -1979,10 +1975,6 @@ def render_analise_linha():
             key="linha_sales_price_v2",
             help="Opcional. Atualiza os preços de venda pelo código do produto.",
         )
-        if uploaded is not None:
-            st.caption("✓ Lista de produtos importada")
-        if sales_price_file is not None:
-            st.caption("✓ Vendas Produtos importado")
 
         if st.checkbox("Links, modelo e orientações", key="linha_import_ajuda"):
             st.link_button(
@@ -2011,10 +2003,7 @@ def render_analise_linha():
             )
 
     if not uploaded:
-        st.info(
-            "Envie o relatório bruto para montar o dashboard gerencial. "
-            "Se for a primeira utilização, baixe o modelo e consulte as instruções."
-        )
+        st.caption("Selecione a base em Importar relatórios.")
         return
 
     try:
@@ -2061,10 +2050,8 @@ def render_analise_linha():
     if detected_brand:
         analysis_name = detected_brand
         st.markdown(f"### Marca analisada: {analysis_name}")
-        st.caption(
-            f"Marca identificada pelos códigos dos produtos em {brand_origin}: "
-            f"{identified} de {total_brand_codes} produtos."
-        )
+        if identified < total_brand_codes:
+            st.caption(f"Identificação: {identified}/{total_brand_codes} produtos · {brand_origin}")
         if identified < total_brand_codes:
             st.warning(
                 f"A marca não foi confirmada para {total_brand_codes - identified} produto(s). "
@@ -2086,7 +2073,7 @@ def render_analise_linha():
         if not analysis_name:
             st.warning(
                 "Não foi possível identificar a marca nos relatórios. "
-                "Informe a marca no menu lateral ou importe Vendas Produtos com a coluna Marca."
+                "Informe a marca no campo acima ou importe Vendas Produtos com a coluna Marca."
             )
             return
         st.markdown(f"### Marca analisada: {analysis_name}")
@@ -2359,12 +2346,7 @@ def render_analise_linha():
         st.warning(f"Curva ABC indisponível para o planejamento: {exc}")
     else:
         snapshot = st.session_state["nexo_abc_snapshot"]
-        if snapshot["reliable_prices"]:
-            st.caption(
-                "Curva ABC desta marca disponível no Planejamento de Pedido "
-                "durante esta sessão."
-            )
-        else:
+        if not snapshot["reliable_prices"]:
             st.warning(
                 "A Curva ABC foi calculada com preços ausentes ou provisórios "
                 "e não será aceita na simulação de compras por cobertura."
@@ -2400,8 +2382,7 @@ def render_analise_linha():
             render_projection(products, period_days, classify_coverage, criteria)
 
     with detalhe_tab:
-        st.divider()
-        st.markdown("### Indicadores completos")
+        st.markdown("### Indicadores detalhados")
 
         curve_counts = products["curva_abc"].value_counts()
         top1, top2, top3, top4 = st.columns(4)
@@ -2495,8 +2476,7 @@ def render_analise_linha():
         )
 
         st.divider()
-        st.markdown("### Gráficos e indicadores")
-        with st.expander("Explorar gráficos e indicadores", expanded=True):
+        with st.expander("Gráficos complementares", expanded=False):
             line_domain = summary["linha"].tolist()
             line_colors = [
                 LINE_CHART_COLORS[i % len(LINE_CHART_COLORS)]
