@@ -716,8 +716,6 @@ def render_tasks():
                 _persist(tasks, "Tarefa adicionada e salva.")
                 st.rerun()
 
-    st.markdown("### Minhas tarefas")
-
     f1, f2, f3 = st.columns([1.4, 1, 1])
     view = f1.selectbox(
         "Visualizar",
@@ -813,7 +811,7 @@ def render_tasks():
         filtered.sort(key=lambda t: (t.get("status") == "Concluída", _priority_rank(t.get("priority")), _task_due_datetime(t) or datetime.max))
     elif sort_order == "Situação":
         filtered.sort(key=lambda t: (STATUSES.index(t.get("status")) if t.get("status") in STATUSES else 0, _task_due_datetime(t) or datetime.max))
-    st.caption(f"{len(filtered)} tarefa(s) nesta visualização • Use Atualizar tarefas para buscar alterações salvas fora desta sessão.")
+    st.caption(f"{len(filtered)} tarefa(s)")
 
     if not filtered:
         st.info("Nenhuma tarefa encontrada neste filtro.")
@@ -833,7 +831,6 @@ def render_tasks():
                     f"Prazo: {_format_due(task)}",
                     f"Prioridade: {task.get('priority', 'Média')}",
                     f"Categoria: {task.get('category', 'Outro')}",
-                    f"Situação: {task.get('status', 'Pendente')}",
                 ]
                 reminders = _reminder_labels(task)
                 if reminders:
