@@ -888,12 +888,13 @@ def render_sellout():
         filter_box = st.container()
     df = base[base["brand"].eq(marca)].copy()
     meses_disponiveis = set(zip(df["year"].astype(int), df["month"].astype(int)))
-    st.caption(
-        f"Base consolidada: {_numero_br(len(df))} registros · "
-        f"{_numero_br(df.product_code.nunique())} SKUs · "
-        f"{_numero_br(df.store.nunique())} lojas · "
-        f"{_numero_br(len(meses_disponiveis))} mês(es) com dados."
-    )
+    with filter_box:
+        st.caption(
+            f"Base da marca: {_numero_br(len(df))} registros · "
+            f"{_numero_br(df.product_code.nunique())} SKUs · "
+            f"{_numero_br(df.store.nunique())} lojas · "
+            f"{_numero_br(len(meses_disponiveis))} meses."
+        )
 
     c1 = c2 = c3 = filter_box
     periodicidade = c1.selectbox("Periodicidade", PERIODICIDADES, key="sellout_periodicidade")
@@ -987,14 +988,13 @@ def render_sellout():
         "Valor médio/unidade",
         _moeda(resumo_atual["average"]),
         _delta(resumo_atual["average"], resumo_base["average"]) if tem_comparacao else None,
+        help="Faturamento ÷ unidades; não representa ticket médio por pedido ou cupom.",
     )
 
-    kpis_cobertura = st.columns(3)
-    kpis_cobertura[0].metric("Registros", _numero_br(resumo_atual["records"]))
-    kpis_cobertura[1].metric("SKUs", _numero_br(resumo_atual["skus"]))
-    kpis_cobertura[2].metric("Lojas", _numero_br(resumo_atual["stores"]))
     st.caption(
-        "Valor médio por unidade = faturamento ÷ unidades. Não representa ticket médio por pedido ou cupom."
+        f"No período: {_numero_br(resumo_atual['records'])} registros · "
+        f"{_numero_br(resumo_atual['skus'])} SKUs · "
+        f"{_numero_br(resumo_atual['stores'])} lojas."
     )
 
     tendencia = (
