@@ -353,7 +353,7 @@ def render_politica_editavel():
             policy = DIAMANTE_PADRAO.copy()
             st.session_state[prefix + "load_warning"] = f"Não foi possível recuperar a política salva: {exc}. Confira os valores antes de exportar."
         st.session_state[state_key] = policy
-    with st.expander("Editar política comercial Diamante", expanded=True):
+    with st.popover("Editar política comercial Diamante"):
         warning = st.session_state.get(prefix + "load_warning")
         if warning:
             st.warning(warning)
@@ -462,6 +462,7 @@ def render_consolidacao_precos():
     if aplicar:
         factors = render_politica_editavel()
         if factors is None:
+            st.warning("Corrija os percentuais em Editar política comercial Diamante para liberar a exportação.")
             return
         st.caption("Os percentuais configurados são aplicados como descontos sucessivos sobre o preço unitário original, sem acréscimo de IPI. Arredondamento apenas no preço final.")
         calculado = calcular_diamante(df, factors)
@@ -496,7 +497,7 @@ def render_consolidacao_precos():
         with st.expander("Conferir registros com códigos repetidos"):
             st.dataframe(df.loc[edi | nfe, HEADERS[:9]+[HEADERS[34]]], hide_index=True, use_container_width=True)
     if notes:
-        with st.expander(f"Avisos de importação ({len(notes)})", expanded=True):
+        with st.expander(f"Avisos de importação ({len(notes)})", expanded=False):
             for note in notes:
                 st.write(note)
     with st.expander("Conferência por arquivo"):
