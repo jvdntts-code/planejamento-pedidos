@@ -183,6 +183,7 @@ def render_navigation(is_admin):
                 navigate(selected)
         st.sidebar.radio(group, names, index=None, format_func=lambda name, labels=labels:labels[name],
                          label_visibility="collapsed", key=key, on_change=select_group)
+    st.sidebar.caption("Interface 2.1")
     return page
 
 def render_home(is_admin):
