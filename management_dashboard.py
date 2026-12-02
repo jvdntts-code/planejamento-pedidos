@@ -201,15 +201,11 @@ def render_decision_center(products, period_days, integer):
 
     findings = build_decision_center(products, period_days)
     st.markdown("#### Central de atenção do comprador")
-    st.caption(
-        "Informações extraídas da base importada, usando as faixas de cobertura e "
-        "as curvas ABC configuradas. Não considera pedidos em aberto ou prazos de entrega."
-    )
+    st.caption("Conferências sugeridas · não considera pedidos em aberto nem prazos de entrega.")
 
     a, b, c = st.columns(3)
     with a:
         with st.container(border=True):
-            st.markdown("**Conferir abastecimento**")
             st.metric("Itens em ruptura, risco ou alerta", integer(len(findings["availability"])))
             st.caption(
                 f"{integer(findings['availability_ab'])} pertencem às curvas A/B. "
@@ -217,7 +213,6 @@ def render_decision_center(products, period_days, integer):
             )
     with b:
         with st.container(border=True):
-            st.markdown("**Revisar novas compras**")
             st.metric("Itens com cobertura alta ou sem vendas", integer(len(findings["review"])))
             st.caption(
                 f"{integer(findings['review_units'])} unidades nesses itens. "
@@ -225,7 +220,6 @@ def render_decision_center(products, period_days, integer):
             )
     with c:
         with st.container(border=True):
-            st.markdown("**Conferir os dados**")
             st.metric("Registros com pontos a verificar", integer(len(findings["quality"])))
             st.caption(
                 "Saldos negativos, códigos repetidos ou preços inexistentes/provisórios, "
@@ -268,8 +262,6 @@ def render_decision_center(products, period_days, integer):
                     f"Mostrando 8 de {integer(len(selected))} registros. "
                     "Para consultar o restante, abra 'Explorar dados e relatórios'."
                 )
-            else:
-                st.caption("As informações acima são conferências sugeridas, não pedidos de compra.")
     st.caption(
         "Atenção: 'sem vendas' refere-se somente ao período analisado. "
         "A Curva ABC depende da qualidade dos preços importados; cobertura é uma "
@@ -282,11 +274,7 @@ def render_management_overview(products, period_days, analysis_name, brl, intege
     import streamlit as st
 
     data = build_management_snapshot(products, period_days)
-    st.markdown("### Visão gerencial")
-    st.caption(
-        f"Base analisada: {analysis_name} · {period_days} dias de vendas · "
-        f"{integer(data['items'])} produtos"
-    )
+    st.caption(f"{integer(data['items'])} produtos analisados")
     cols = st.columns(4)
     cols[0].metric("Faturamento calculado", brl(data["revenue"]))
     cols[1].metric("Estoque atual (un.)", integer(data["stock_units"]))
@@ -296,11 +284,12 @@ def render_management_overview(products, period_days, analysis_name, brl, intege
          if data["coverage_months"] is not None else "Sem vendas"),
     )
     cols[3].metric("Curvas A/B em ruptura ou risco", integer(data["urgency_ab"]))
-    st.caption(
-        "Faturamento = quantidade vendida × preço unitário disponível. "
-        "Cobertura = estoque positivo dos itens com vendas ÷ consumo diário ÷ 30; "
-        "não representa o prazo de cada produto."
-    )
+    with st.expander("Como os indicadores são calculados", expanded=False):
+        st.caption(
+            "Faturamento = quantidade vendida × preço unitário disponível. "
+            "Cobertura = estoque positivo dos itens com vendas ÷ consumo diário ÷ 30; "
+            "não representa o prazo de cada produto."
+        )
     if data["provisional_price"]:
         st.warning(
             "Alguns produtos usam preço de custo provisório por falta de preço de venda. "
@@ -342,7 +331,4 @@ def render_management_overview(products, period_days, analysis_name, brl, intege
             ).copy()
             ranking["Faturamento"] = ranking["Faturamento"].apply(brl)
             st.dataframe(ranking, hide_index=True, use_container_width=True)
-    st.caption(
-        "Os destaques mostram quantidades e classificações do próprio relatório. "
-        "Sem julgamento automático de que a marca é saudável ou está em excesso."
-    )
+
