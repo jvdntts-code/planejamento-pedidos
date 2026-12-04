@@ -535,11 +535,13 @@ def save_equivalences(cnpj, changes, replace_existing=False, remove=()):
 
 
 def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
-    """Só equivalência cadastrada ou GTIN comercial válido e único é automático."""
+    """Equivalência, GTIN ou referência literal única e compatível são automáticos."""
     links = links or {}
     trusted, candidates, methods = {}, {}, {}
     order_codes = order["code"].map(code_key)
     invoice_codes = invoice["code"].map(text_value)
+    literal_codes = invoice_codes.str.upper()
+    literal_refs = order["ref"].map(text_value).str.upper()
     invoice_gtins = invoice["gtin"].map(gtin_key)
     order_gtins = {}
     if quote is not None and not quote.empty:
@@ -579,6 +581,16 @@ def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
                 and compatible(by_gtin[0]) and unit_ok(by_gtin[0])):
             trusted[i], methods[i] = by_gtin[0], "GTIN confirmado"
             continue
+        # Referência comercial pode ser o próprio cProd, como MQ0185.
+        literal = literal_refs.loc[i]
+        literal_matches = [j for j in available if literal and literal_codes.loc[j] == literal]
+        if (len(literal_matches) == 1 and (literal_refs == literal).sum() == 1
+                and (literal_codes == literal).sum() == 1):
+            j = literal_matches[0]
+            if (compatible(j) and unit_ok(j) and not by_gtin
+                    and not (gtin and invoice_gtins.loc[j] and gtin != invoice_gtins.loc[j])):
+                trusted[i], methods[i] = j, "Referência exata na NF"
+                continue
         exact, probable = invoice_candidates(row, invoice)
         ex = [j for j in exact if j in available and compatible(j)]
         pr = [j for j in probable if j in available and compatible(j)]
@@ -651,7 +663,7 @@ def render_auditoria_compras():
     if not ready:
         st.caption("Selecione o pedido e a nota fiscal em Importar documentos.")
         return
-    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled,"equivalencias-v1")
+    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled,"equivalencias-v2")
     previous=st.session_state.get("aud_result")
     refresh_metadata=bool(previous and previous[0]!=signature and tuple(previous[0][:4])==signature[:4])
     if execute or refresh_metadata:
@@ -778,7 +790,7 @@ def render_auditoria_compras():
     # Revisão em lote; correspondências exatas não exigem confirmação individual.
     labels={j:f"{j+1} · {text_value(row['code'])} | {text_value(row['desc'])} | {br_qty(row['qty'])} {text_value(row['unit'])}" for j,row in invoice.iterrows()}
     none_label="A revisar"
-    absent_label="Não faturado (confirmado)"
+    absent_label="Não faturado"
     options=[none_label,absent_label]+list(labels.values())
     reverse={v:k for k,v in labels.items()}
     if storage_error:
@@ -796,17 +808,34 @@ def render_auditoria_compras():
             initial=[]
             for i in indices:
                 row=order.loc[i]
-                chosen=absent_label if i in absent or i in inferred_absent else labels.get(mapping.get(i),labels.get(provisional.get(i),none_label))
+                chosen=absent_label if i in absent else labels.get(mapping.get(i),none_label)
                 initial.append({"Linha":i,"Código ERP":row["code"],"Referência":row["ref"],"Descrição":row["desc"],
-                                "Qtd pedido":row["qty"],"Produto da NF":chosen})
+                                "Qtd pedido":row["qty"],"Sugestão":labels.get(provisional.get(i),""),"Produto da NF":chosen})
             editor=st.data_editor(pd.DataFrame(initial),hide_index=True,use_container_width=True,
-                disabled=["Linha","Código ERP","Referência","Descrição","Qtd pedido"],
+                disabled=["Linha","Código ERP","Referência","Descrição","Qtd pedido","Sugestão"],
                 column_config={"Linha":None,"Produto da NF":st.column_config.SelectboxColumn("Produto da NF",options=options,required=True,width="large")},
                 key=f"aud_editor_{run}_{show_all}_{tuple(indices)}")
-            st.caption("Sugestões são apenas propostas. Confirme após revisar. Use Não faturado somente se o item realmente não estiver na NF.")
+            st.caption("Vincule apenas os produtos que constam na NF. As sugestões não são selecionadas automaticamente.")
             remember = st.checkbox("Memorizar vínculos confirmados para as próximas compras", value=True, disabled=not identity_ok or bool(storage_error), key=f"aud_remember_{run}")
             overwrite = st.checkbox("Autorizar substituição de equivalência já cadastrada", value=False, disabled=not remember, key=f"aud_overwrite_{run}")
-            if st.button("Confirmar vínculos revisados",key=f"aud_apply_{run}_{show_all}"):
+            # Concluir em lote também aplica as escolhas atuais do editor.
+            draft_mapping = mapping.copy()
+            for row in editor.to_dict("records"):
+                draft_mapping.pop(row["Linha"], None)
+                if row["Produto da NF"] in reverse:
+                    draft_mapping[row["Linha"]] = reverse[row["Produto da NF"]]
+            unlinked_nf = len(set(invoice.index) - set(draft_mapping.values()))
+            remaining = sum(row["Produto da NF"] == none_label for row in editor.to_dict("records"))
+            allow_close = True
+            if remaining and unlinked_nf:
+                allow_close = st.checkbox(
+                    f"Conferi as {unlinked_nf} linhas da NF ainda sem vínculo: nenhuma corresponde aos itens restantes do pedido.",
+                    key=f"aud_close_checked_{run}_{show_all}_{tuple(sorted(draft_mapping.items()))}")
+            left, right = st.columns(2)
+            apply = left.button("Confirmar vínculos revisados",key=f"aud_apply_{run}_{show_all}",use_container_width=True)
+            close = right.button(f"Concluir: {remaining} restantes não faturados", key=f"aud_close_{run}_{show_all}",
+                                 type="primary", disabled=not remaining or not allow_close, use_container_width=True)
+            if apply or close:
                 newmap=mapping.copy()
                 newabsent=absent.copy()
                 newrejected=rejected.copy()
@@ -816,7 +845,7 @@ def render_auditoria_compras():
                     newmap.pop(i,None)
                     newabsent.discard(i)
                     newrejected.discard(i)
-                    if choice==absent_label: newabsent.add(i)
+                    if choice==absent_label or (close and choice==none_label): newabsent.add(i)
                     elif choice in reverse: newmap[i]=reverse[choice]
                     else: newrejected.add(i)
                 if len(set(newmap.values()))!=len(newmap):
