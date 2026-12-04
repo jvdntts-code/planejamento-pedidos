@@ -392,7 +392,7 @@ def audit(order, quote, invoice, mapping, tolerance=.01, quote_qty=False):
         for key, label in (("ipi","IPI"),("icms","ICMS")):
             if valid(q.get(key)) and valid(n.get(key)) and abs(q[key]-n[key])>.001: flags.append(label+" NF x cotação")
         if text_value(q.get("ncm")) and text_value(n.get("ncm")) and text_value(q["ncm"])!=text_value(n["ncm"]): flags.append("NCM NF x cotação")
-        if valid(n.get("qty")) and norm(n.get("unit")) not in {norm(p["unit"]), "P" if norm(p["unit"])=="PC" else norm(p["unit"])}:
+        if valid(n.get("qty")) and not same_unit(p["unit"], n.get("unit")):
             flags.append("Unidade diferente: conferir conversão")
         rows.append({"Código ERP":p["code"],"Referência":p["ref"],"Descrição pedido":p["desc"],
             "Referência cotação":q.get("ref"),"Código NF":n.get("code"),"Descrição NF":n.get("desc"),
@@ -535,7 +535,7 @@ def save_equivalences(cnpj, changes, replace_existing=False, remove=()):
 
 
 def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
-    """Equivalência, GTIN ou referência literal única e compatível são automáticos."""
+    """Identificadores únicos determinam o vínculo; descrição só auxilia sugestões."""
     links = links or {}
     trusted, candidates, methods = {}, {}, {}
     order_codes = order["code"].map(code_key)
@@ -560,15 +560,13 @@ def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
             tokens = re.findall(r"[A-Za-z0-9]+(?:[/.-][A-Za-z0-9]+)*", text_value(n["desc"]))
             sides = {_side(t, n["desc"], fortluz) for t in tokens} - {""}
             return not side or not sides or sides == {side}
-        def unit_ok(j):
-            return same_unit(row["unit"], invoice.loc[j, "unit"])
         gtin = order_gtins.get(i, "")
         by_gtin = [j for j, value in invoice_gtins.items() if gtin and value == gtin and j in available]
         if len(known) == 1 and erp and (order_codes == erp).sum() == 1:
             j = known[0]
             fiscal = invoice_codes.loc[j]
             saved_gtin = gtin_key(links[fiscal].get("gtin"))
-            if ((invoice_codes == fiscal).sum() == 1 and compatible(j) and unit_ok(j)
+            if ((invoice_codes == fiscal).sum() == 1
                     and not (gtin and invoice_gtins.loc[j] and gtin != invoice_gtins.loc[j])
                     and not (saved_gtin and invoice_gtins.loc[j] and saved_gtin != invoice_gtins.loc[j])):
                 trusted[i], methods[i] = j, "Equivalência cadastrada"
@@ -577,8 +575,7 @@ def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
             candidates[i] = known
             continue
         if (len(by_gtin) == 1 and (invoice_gtins == gtin).sum() == 1
-                and list(order_gtins.values()).count(gtin) == 1
-                and compatible(by_gtin[0]) and unit_ok(by_gtin[0])):
+                and list(order_gtins.values()).count(gtin) == 1):
             trusted[i], methods[i] = by_gtin[0], "GTIN confirmado"
             continue
         # Referência comercial pode ser o próprio cProd, como MQ0185.
@@ -589,7 +586,8 @@ def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
             j = literal_matches[0]
             # Unidade e quantidade são verificadas depois, na auditoria de atendimento.
             # Uma divergência de unidade não torna desconhecida a identidade do produto.
-            if (compatible(j) and not by_gtin
+            # Descrições de ERP e fornecedor seguem padrões independentes.
+            if (not by_gtin
                     and not (gtin and invoice_gtins.loc[j] and gtin != invoice_gtins.loc[j])):
                 trusted[i], methods[i] = j, "Referência exata na NF"
                 continue
@@ -665,7 +663,7 @@ def render_auditoria_compras():
     if not ready:
         st.caption("Selecione o pedido e a nota fiscal em Importar documentos.")
         return
-    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled,"equivalencias-v3")
+    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled,"equivalencias-v4")
     previous=st.session_state.get("aud_result")
     refresh_metadata=bool(previous and previous[0]!=signature and tuple(previous[0][:4])==signature[:4])
     if execute or refresh_metadata:
@@ -817,7 +815,7 @@ def render_auditoria_compras():
                 disabled=["Linha","Código ERP","Referência","Descrição","Qtd pedido","Sugestão"],
                 column_config={"Linha":None,"Produto da NF":st.column_config.SelectboxColumn("Produto da NF",options=options,required=True,width="large")},
                 key=f"aud_editor_{run}_{show_all}_{tuple(indices)}")
-            st.caption("Vincule apenas os produtos que constam na NF. As sugestões não são selecionadas automaticamente.")
+            st.caption("Descrições diferentes não impedem vínculos por código. Revise somente produtos sem identificador seguro.")
             remember = st.checkbox("Memorizar vínculos confirmados para as próximas compras", value=True, disabled=not identity_ok or bool(storage_error), key=f"aud_remember_{run}")
             overwrite = st.checkbox("Autorizar substituição de equivalência já cadastrada", value=False, disabled=not remember, key=f"aud_overwrite_{run}")
             # Concluir em lote também aplica as escolhas atuais do editor.
