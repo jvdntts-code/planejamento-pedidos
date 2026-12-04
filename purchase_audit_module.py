@@ -1,5 +1,11 @@
 """Auditoria de compras: pedido ERP, cotação Excel e NF-e PDF/XML."""
 import io
+import base64
+import json
+import urllib.request
+import urllib.parse
+import urllib.error
+from difflib import SequenceMatcher
 import re
 import math
 import unicodedata
@@ -10,6 +16,8 @@ import pandas as pd
 import streamlit as st
 from pypdf import PdfReader
 from openpyxl import Workbook
+from auth_module import current_username, user_storage_prefix
+from orders_module import _data_settings, _data_repo_status, _github_read_bytes, _github_headers
 
 NUM = r"[\d.]+(?:,\d+)?"
 ORDER = re.compile(
@@ -23,7 +31,7 @@ NF = re.compile(
     rf"(?P<bc>{NUM})\s+(?P<icms_value>{NUM})\s+(?P<ipi_value>{NUM})\s+"
     rf"(?P<icms>{NUM})\s+(?P<ipi>{NUM})$")
 COLUMNS = ["code", "ref", "desc", "unit", "qty", "price", "discount", "ipi", "ncm",
-           "cst", "cfop", "icms", "bc", "icms_value", "ipi_value", "total", "discount_value"]
+           "cst", "cfop", "icms", "bc", "icms_value", "ipi_value", "total", "discount_value", "gtin", "gtin_trib"]
 NUMERIC = {"qty", "price", "discount", "ipi", "icms", "bc", "icms_value",
            "ipi_value", "total", "discount_value"}
 
@@ -195,6 +203,7 @@ def parse_quote(upload, allow_unlabeled=False):
         "icms": {"ICMS", "PERCENTUALICMS"},
         "ncm": {"NCM", "NCMSH"},
         "discount": {"DESC", "DESCONTO", "PERCENTUALDESCONTO"},
+        "gtin": {"EAN", "GTIN", "CEAN", "CODIGOBARRAS", "CODIGODEBARRAS"},
     }
     notes = []
     for i in range(min(100, len(raw))):
@@ -225,7 +234,7 @@ def parse_quote(upload, allow_unlabeled=False):
         except (ValueError, InvalidOperation, TypeError):
             notes.append("Linha da cotação com quantidade ou valor inválido; confira: " + str(d)[:160])
             continue
-        for k in ("code", "ref", "desc", "unit", "ncm"):
+        for k in ("code", "ref", "desc", "unit", "ncm", "gtin"):
             d[k] = text_value(d.get(k))
         rows.append(d)
     return frame(rows), notes
@@ -249,7 +258,8 @@ def parse_invoice(upload):
             ic = next(iter(ic), None) if ic is not None else None
             d = {"code": p.findtext("cProd"), "desc": p.findtext("xProd"),
                  "ncm": p.findtext("NCM"), "cfop": p.findtext("CFOP"),
-                 "unit": p.findtext("uCom")}
+                 "unit": p.findtext("uCom"), "gtin": p.findtext("cEAN"),
+                 "gtin_trib": p.findtext("cEANTrib")}
             for k, tag in {"qty":"qCom", "price":"vUnCom", "total":"vProd", "discount_value":"vDesc"}.items():
                 d[k] = number(p.findtext(tag), xml=True)
             if ic is not None:
@@ -305,7 +315,7 @@ def parse_invoice(upload):
 
 
 def invoice_candidates(order, invoice):
-    ref = norm(order["ref"])
+    ref = norm(text_value(order["ref"]))
     exact, probable = [], []
     root = re.match(r"^\d+", ref)
     for j, row in invoice.iterrows():
@@ -314,6 +324,10 @@ def invoice_candidates(order, invoice):
             exact.append(j)
         elif root and any(re.match(r"^\d+", t) and re.match(r"^\d+", t).group() == root.group() for t in tokens):
             probable.append(j)
+        else:
+            a, b = norm(text_value(order["desc"])), norm(text_value(row["desc"]))
+            if min(len(a), len(b)) >= 12 and SequenceMatcher(None, a, b).ratio() >= .85:
+                probable.append(j)
     return exact, probable
 
 
@@ -450,41 +464,135 @@ def _side(ref, desc, fortluz=False):
     return "D" if right and not left else "E" if left and not right else ""
 
 
-def suggested_links(order, invoice, fortluz=False):
-    candidates = {}
-    for i,row in order.iterrows():
-        exact, probable=invoice_candidates(row,invoice)
-        side=_side(row["ref"],row["desc"],fortluz)
-        def nf_side(j):
-            n=invoice.loc[j]
-            tokens=re.findall(r"[A-Za-z0-9]+(?:[/.-][A-Za-z0-9]+)*",text_value(n["desc"]))
-            sides={_side(t,n["desc"],fortluz) for t in tokens}
-            sides.discard("")
-            return next(iter(sides)) if len(sides)==1 else ""
-        if side:
-            exact=[j for j in exact if nf_side(j) in ("",side)]
-            probable=[j for j in probable if nf_side(j) in ("",side)]
-            same=[j for j in probable if nf_side(j)==side]
-            if same:
-                probable=same
-        candidates[i]=(exact,probable)
-    exact_counts={}
-    for ex,_ in candidates.values():
-        for j in ex:
-            exact_counts[j]=exact_counts.get(j,0)+1
-    auto={i:ex[0] for i,(ex,_) in candidates.items() if len(ex)==1 and exact_counts[ex[0]]==1}
-    used=set(auto.values())
-    suggestions={}
-    for i,(ex,pr) in candidates.items():
-        if i in auto:
+def gtin_key(value):
+    value = text_value(value)
+    if not re.fullmatch(r"\d{8}|\d{12}|\d{13}|\d{14}", value) or not int(value):
+        return ""
+    total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(value[:-1])))
+    return value.zfill(14) if (10 - total % 10) % 10 == int(value[-1]) else ""
+
+
+def equivalence_path(cnpj):
+    if not current_username() or not re.fullmatch(r"\d{14}", cnpj):
+        raise ValueError("Usuário ou CNPJ do emitente não identificado.")
+    return f"{user_storage_prefix()}/audit/equivalences/{cnpj}.json"
+
+
+def read_equivalences(cnpj):
+    try:
+        raw, sha, error = _github_read_bytes(equivalence_path(cnpj))
+        if error:
+            return {}, None, error
+        if raw is None:
+            return {}, None, None
+        data = json.loads(raw.decode("utf-8"))
+        if data.get("cnpj") != cnpj or not isinstance(data.get("links"), dict):
+            raise ValueError("Formato da base de equivalências inválido.")
+        for code, entry in data["links"].items():
+            if not code or not isinstance(entry, dict) or not code_key(entry.get("erp")):
+                raise ValueError("Registro de equivalência inválido.")
+        return data["links"], sha, None
+    except Exception as exc:
+        return {}, None, str(exc)
+
+
+def save_equivalences(cnpj, changes, replace_existing=False, remove=()):
+    try:
+        ready, message = _data_repo_status()
+        if not ready:
+            return False, message
+        links, sha, error = read_equivalences(cnpj)
+        if error:
+            return False, error
+        for fiscal, entry in changes.items():
+            old = links.get(fiscal)
+            if old and code_key(old.get("erp")) != code_key(entry["erp"]) and not replace_existing:
+                return False, f"Código fiscal {fiscal} já vinculado ao ERP {old.get('erp')}. Autorize a substituição ou corrija o cadastro."
+        for fiscal in remove:
+            links.pop(fiscal, None)
+        links.update(changes)
+        repo, branch, token = _data_settings()
+        path = urllib.parse.quote(equivalence_path(cnpj), safe="/")
+        payload = {"message": "Atualiza equivalências da auditoria", "branch": branch,
+                   "content": base64.b64encode(json.dumps({"cnpj": cnpj, "links": links},
+                       ensure_ascii=False, sort_keys=True).encode("utf-8")).decode("ascii")}
+        if sha:
+            payload["sha"] = sha
+        request = urllib.request.Request(f"https://api.github.com/repos/{repo}/contents/{path}",
+            data=json.dumps(payload).encode("utf-8"), headers={**_github_headers(token),
+            "Content-Type": "application/json"}, method="PUT")
+        with urllib.request.urlopen(request, timeout=20) as response:
+            response.read()
+        return True, None
+    except urllib.error.HTTPError as exc:
+        return False, f"Não foi possível salvar equivalências (HTTP {exc.code}). Recarregue e tente novamente."
+    except Exception as exc:
+        return False, f"Não foi possível salvar equivalências: {exc}"
+
+
+def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
+    """Só equivalência cadastrada ou GTIN comercial válido e único é automático."""
+    links = links or {}
+    trusted, candidates, methods = {}, {}, {}
+    order_codes = order["code"].map(code_key)
+    invoice_codes = invoice["code"].map(text_value)
+    invoice_gtins = invoice["gtin"].map(gtin_key)
+    order_gtins = {}
+    if quote is not None and not quote.empty:
+        for i, row in order.iterrows():
+            qi, _ = quote_match(row, quote)
+            if qi is not None:
+                order_gtins[i] = gtin_key(quote.loc[qi].get("gtin"))
+    for i, row in order.iterrows():
+        erp = code_key(row["code"])
+        known = [j for j, fiscal in invoice_codes.items()
+                 if fiscal in links and code_key(links[fiscal].get("erp")) == erp]
+        available = {j for j, fiscal in invoice_codes.items() if fiscal not in links}
+        exact, probable = invoice_candidates(row, invoice)
+        side = _side(row["ref"], row["desc"], fortluz)
+        def compatible(j):
+            n = invoice.loc[j]
+            tokens = re.findall(r"[A-Za-z0-9]+(?:[/.-][A-Za-z0-9]+)*", text_value(n["desc"]))
+            sides = {_side(t, n["desc"], fortluz) for t in tokens} - {""}
+            return not side or not sides or sides == {side}
+        def unit_ok(j):
+            return same_unit(row["unit"], invoice.loc[j, "unit"])
+        gtin = order_gtins.get(i, "")
+        by_gtin = [j for j, value in invoice_gtins.items() if gtin and value == gtin and j in available]
+        if len(known) == 1 and erp and (order_codes == erp).sum() == 1:
+            j = known[0]
+            fiscal = invoice_codes.loc[j]
+            saved_gtin = gtin_key(links[fiscal].get("gtin"))
+            if ((invoice_codes == fiscal).sum() == 1 and compatible(j) and unit_ok(j)
+                    and not (gtin and invoice_gtins.loc[j] and gtin != invoice_gtins.loc[j])
+                    and not (saved_gtin and invoice_gtins.loc[j] and saved_gtin != invoice_gtins.loc[j])):
+                trusted[i], methods[i] = j, "Equivalência cadastrada"
+                continue
+        if known:
+            candidates[i] = known
             continue
-        remaining=[j for j in (ex or pr) if j not in used]
-        if len(remaining)==1:
-            suggestions[i]=remaining[0]
-    counts={}
+        if (len(by_gtin) == 1 and (invoice_gtins == gtin).sum() == 1
+                and list(order_gtins.values()).count(gtin) == 1
+                and compatible(by_gtin[0]) and unit_ok(by_gtin[0])):
+            trusted[i], methods[i] = by_gtin[0], "GTIN confirmado"
+            continue
+        ex = [j for j in exact if j in available and compatible(j)]
+        pr = [j for j in probable if j in available and compatible(j)]
+        candidates[i] = by_gtin or ex or pr
+    counts = {}
+    for j in trusted.values():
+        counts[j] = counts.get(j, 0) + 1
+    auto = {i:j for i,j in trusted.items() if counts[j] == 1}
+    used = set(auto.values())
+    suggestions = {}
+    for i, options in candidates.items():
+        remaining = [j for j in options if j not in used]
+        if len(remaining) == 1:
+            suggestions[i] = remaining[0]
+    counts = {}
     for j in suggestions.values():
-        counts[j]=counts.get(j,0)+1
-    return auto,{i:j for i,j in suggestions.items() if counts[j]==1}
+        counts[j] = counts.get(j, 0) + 1
+    return auto, {i:j for i,j in suggestions.items() if counts[j] == 1}, {i:methods[i] for i in auto}
 
 
 def attendance(order, invoice, mapping, absent, pending):
@@ -539,12 +647,13 @@ def render_auditoria_compras():
     if not ready:
         st.caption("Selecione o pedido e a nota fiscal em Importar documentos.")
         return
-    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled,"supplier-v3")
+    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled,"equivalencias-v1")
     previous=st.session_state.get("aud_result")
     refresh_metadata=bool(previous and previous[0]!=signature and tuple(previous[0][:4])==signature[:4])
     if execute or refresh_metadata:
         st.session_state.pop("aud_result",None)
         st.session_state.pop("aud_confirmed_links",None)
+        st.session_state.pop("aud_equivalence_cache",None)
         st.session_state["aud_run_id"]=st.session_state.get("aud_run_id",0)+1
         try:
             with st.spinner("Lendo e cruzando os documentos..."):
@@ -561,28 +670,38 @@ def render_auditoria_compras():
     run=st.session_state.get("aud_run_id",0)
     pc={norm(x) for x in pm["CNPJs"] if x}
     nc={norm(x) for x in nm["CNPJs"] if x}
-    fortluz="25661463000125" in pc & nc
-    auto,suggestions=suggested_links(order,invoice,fortluz=fortluz)
-    confirmed=st.session_state.get("aud_confirmed_links")
-    if not confirmed or confirmed[0]!=signature or confirmed[1]!=run:
-        confirmed=(signature,run,auto.copy(),set(),set())
-    mapping=confirmed[2].copy()
-    absent=set(confirmed[3])
-    pending=set(order.index)-set(mapping)-absent
-    rejected=set(confirmed[4]) if len(confirmed)>4 else set()
-    document_warning=not pc or not nc or len(pc&nc)<2
-    # Previsão separada dos vínculos confirmados, sem reutilizar linhas.
-    provisional={i:j for i,j in suggestions.items() if i in pending and i not in rejected and j not in mapping.values()}
-    if document_warning:
-        provisional={}
-    preview_mapping={**mapping,**provisional}
-    preview_pending=pending-set(provisional)
-    # Só sugerir ausência quando todas as linhas da NF já estiverem vinculadas.
-    inferred_absent=set()
-    if not document_warning and len(set(preview_mapping.values()))==len(invoice):
-        inferred_absent=preview_pending-rejected
-    preview_absent=absent|inferred_absent
-    preview_pending-=inferred_absent
+    issuer_cnpj = re.sub(r"\D", "", str(nm.get("CNPJ emitente") or ""))
+    issuer_in_order = bool(issuer_cnpj and issuer_cnpj in pc)
+    document_warning = not issuer_in_order or not pc or not nc or len(pc & nc) < 2
+    identity_ok = not document_warning
+    if document_warning and len(issuer_cnpj) == 14:
+        identity_ok = st.checkbox("Confirmo que o emitente e o destinatário desta NF correspondem ao pedido",
+                                  key=f"aud_identity_{run}", value=False)
+    cache = st.session_state.get("aud_equivalence_cache")
+    if len(issuer_cnpj) == 14:
+        if not cache or cache[0] != (run, issuer_cnpj, current_username()):
+            stored, _, storage_error = read_equivalences(issuer_cnpj)
+            cache = ((run, issuer_cnpj, current_username()), stored, storage_error)
+            st.session_state["aud_equivalence_cache"] = cache
+        _, stored, storage_error = cache
+    else:
+        stored, storage_error = {}, "CNPJ do emitente não identificado; equivalências não serão salvas."
+    fortluz = issuer_cnpj == "25661463000125"
+    auto, suggestions, methods = suggested_links(order, invoice, quote=quote,
+        links=stored if identity_ok else {}, fortluz=fortluz)
+    if not identity_ok:
+        suggestions = {**suggestions, **auto}
+        auto, methods = {}, {}
+    confirmed = st.session_state.get("aud_confirmed_links")
+    if not confirmed or confirmed[0]!=signature or confirmed[1]!=run or len(confirmed)<6 or confirmed[5]!=identity_ok:
+        confirmed = (signature, run, auto.copy(), set(), set(), identity_ok)
+    mapping = confirmed[2].copy()
+    absent = set(confirmed[3])
+    pending = set(order.index) - set(mapping) - absent
+    rejected = set(confirmed[4])
+    provisional = {i:j for i,j in suggestions.items() if i in pending and i not in rejected and j not in mapping.values()}
+    preview_mapping, preview_pending, preview_absent = mapping, pending, absent
+    inferred_absent = set()
     # O fornecedor do ERP só complementa a NF se o CNPJ do emitente estiver no pedido.
     order_supplier = pm.get("Fornecedor") or ""
     issuer_supplier = nm.get("Fornecedor") or ""
@@ -622,10 +741,10 @@ def render_auditoria_compras():
         st.warning("Identificação por CNPJ não conciliada integralmente. Confira o fornecedor e o destinatário dos documentos.")
     st.subheader("Atendimento do pedido")
     att=attendance(order,invoice,preview_mapping,preview_absent,preview_pending)
-    att["Vínculo NF"]=["Ausência estimada" if i in inferred_absent else "Provável" if i in provisional else "A revisar" if i in preview_pending else "Confirmado" if i in absent or i not in auto or mapping.get(i)!=auto.get(i) else "Referência exata" for i in order.index]
-    estimated=bool(provisional or inferred_absent)
-    if estimated or preview_pending:
-        st.caption(f"Auditoria provisória · {len(provisional)} vínculos prováveis · {len(inferred_absent)} faltas estimadas · {len(preview_pending)} sem vínculo. Confirme em Revisar vínculos.")
+    att["Vínculo NF"]=["A revisar" if i in pending else "Confirmado" if i in absent or mapping.get(i)!=auto.get(i) else methods.get(i,"Confirmado") for i in order.index]
+    estimated=bool(pending)
+    if pending:
+        st.caption(f"{len(pending)} produtos aguardam revisão, incluindo {len(provisional)} sugestões. Os percentuais mostram apenas o atendimento já confirmado.")
     review=att["Status"].str.contains("revisar")
     full=att["Status"].isin(["Integral","Excesso"])
     partial=att["Status"].eq("Parcial")
@@ -637,11 +756,11 @@ def render_auditoria_compras():
     pct_units=100*covered/requested if requested>0 else 0
     a,b=st.columns(2)
     with a:
-        st.metric("Itens integralmente atendidos"+(" (estim.)" if estimated else ""),f"{pct_items:.2f}%",help="Linhas do pedido com quantidade faturada igual ou superior à solicitada. Excesso não compensa outras faltas.")
+        st.metric("Itens integralmente atendidos"+(" (confirmado até agora)" if estimated else ""),f"{pct_items:.2f}%",help="Linhas do pedido com quantidade faturada igual ou superior à solicitada. Excesso não compensa outras faltas.")
         st.progress(min(1.0,max(0.0,pct_items/100)))
         st.caption(f"{int(full.sum())} de {len(att)} itens")
     with b:
-        st.metric("Quantidade atendida"+(" (estim.)" if estimated else ""),f"{pct_units:.2f}%",help="Soma do menor valor entre quantidade solicitada e faturada por item, dividida pela quantidade solicitada.")
+        st.metric("Quantidade atendida"+(" (confirmado até agora)" if estimated else ""),f"{pct_units:.2f}%",help="Soma do menor valor entre quantidade solicitada e faturada por item, dividida pela quantidade solicitada.")
         st.progress(min(1.0,max(0.0,pct_units/100)))
         st.caption(f"{br_qty(covered)} de {br_qty(requested)} unidades solicitadas")
     a,b,c,d=st.columns(4)
@@ -653,12 +772,18 @@ def render_auditoria_compras():
         st.info("Itens sem correspondência ou unidade comparável permanecem fora da quantidade atendida; o percentual ainda não é definitivo.")
     st.caption(f"Saldo não atendido já identificado: {br_qty(att['Saldo não atendido'].sum())} un. · Excesso identificado: {br_qty(att['Excesso'].sum())} un. · Não representa conferência física.")
     # Revisão em lote; correspondências exatas não exigem confirmação individual.
-    labels={j:f"{j+1} · {text_value(row['code'])} | {text_value(row['desc'])}" for j,row in invoice.iterrows()}
+    labels={j:f"{j+1} · {text_value(row['code'])} | {text_value(row['desc'])} | {br_qty(row['qty'])} {text_value(row['unit'])}" for j,row in invoice.iterrows()}
     none_label="A revisar"
     absent_label="Não faturado (confirmado)"
     options=[none_label,absent_label]+list(labels.values())
     reverse={v:k for k,v in labels.items()}
-    with st.expander(f"Revisar vínculos de produtos ({len(pending)} pendentes)",expanded=False):
+    if storage_error:
+        st.caption("Memória de equivalências indisponível: " + storage_error)
+    else:
+        st.caption(f"{len(stored)} equivalências cadastradas para este emitente.")
+    if st.session_state.get("aud_saved_notice"):
+        st.success(st.session_state.pop("aud_saved_notice"))
+    with st.expander(f"Revisar vínculos de produtos ({len(pending)} pendentes)",expanded=bool(pending)):
         show_all=st.checkbox("Mostrar também os vínculos já confirmados",value=False,key=f"aud_all_{run}")
         indices=list(order.index) if show_all else sorted(pending)
         if not indices:
@@ -674,7 +799,9 @@ def render_auditoria_compras():
                 disabled=["Linha","Código ERP","Referência","Descrição","Qtd pedido"],
                 column_config={"Linha":None,"Produto da NF":st.column_config.SelectboxColumn("Produto da NF",options=options,required=True,width="large")},
                 key=f"aud_editor_{run}_{show_all}_{tuple(indices)}")
-            st.caption("Sugestões não exatas são apenas propostas. Confirme em lote após revisar. Use 'Não faturado' somente se o item realmente não estiver na NF.")
+            st.caption("Sugestões são apenas propostas. Confirme após revisar. Use Não faturado somente se o item realmente não estiver na NF.")
+            remember = st.checkbox("Memorizar vínculos confirmados para as próximas compras", value=True, disabled=not identity_ok or bool(storage_error), key=f"aud_remember_{run}")
+            overwrite = st.checkbox("Autorizar substituição de equivalência já cadastrada", value=False, disabled=not remember, key=f"aud_overwrite_{run}")
             if st.button("Confirmar vínculos revisados",key=f"aud_apply_{run}_{show_all}"):
                 newmap=mapping.copy()
                 newabsent=absent.copy()
@@ -691,9 +818,90 @@ def render_auditoria_compras():
                 if len(set(newmap.values()))!=len(newmap):
                     st.error("Uma linha da NF foi atribuída a mais de um produto. Corrija os vínculos.")
                 else:
-                    st.session_state["aud_confirmed_links"]=(signature,run,newmap,newabsent,newrejected)
+                    changes = {}
+                    conflict = False
+                    if remember and identity_ok and not storage_error:
+                        for row in editor.to_dict("records"):
+                            i = row["Linha"]
+                            if i not in newmap:
+                                continue
+                            j = newmap[i]
+                            p_row, n_row = order.loc[i], invoice.loc[j]
+                            fiscal, erp = text_value(n_row["code"]), text_value(p_row["code"])
+                            if not fiscal or not erp or not same_unit(p_row["unit"], n_row["unit"]):
+                                continue
+                            entry = {"erp": erp, "ref": text_value(p_row["ref"]), "gtin": gtin_key(n_row.get("gtin"))}
+                            if fiscal in changes and code_key(changes[fiscal]["erp"]) != code_key(erp):
+                                conflict = True
+                                break
+                            if fiscal not in stored or code_key(stored[fiscal]["erp"]) != code_key(erp):
+                                changes[fiscal] = entry
+                        if conflict:
+                            st.error("O mesmo código fiscal foi associado a produtos ERP diferentes. Corrija antes de memorizar.")
+                        elif changes:
+                            ok, error = save_equivalences(issuer_cnpj, changes, replace_existing=overwrite)
+                            if not ok:
+                                st.error(error)
+                                conflict = True
+                            else:
+                                st.session_state.pop("aud_equivalence_cache", None)
+                                st.session_state["aud_saved_notice"] = f"{len(changes)} equivalência(s) salva(s)."
+                    if not conflict:
+                        st.session_state["aud_confirmed_links"]=(signature,run,newmap,newabsent,newrejected,identity_ok)
+                        st.rerun()
+    with st.expander("Gerenciar equivalências do fornecedor", expanded=False):
+        if not identity_ok or storage_error:
+            st.caption("Confirme o emitente e verifique o armazenamento privado para gerenciar o cadastro.")
+        else:
+            records = [{"Código NF": code, "Código ERP": entry["erp"],
+                        "Referência": entry.get("ref", ""), "GTIN": entry.get("gtin", "")}
+                       for code, entry in sorted(stored.items())]
+            base = pd.DataFrame(records, columns=["Código NF","Código ERP","Referência","GTIN"])
+            st.caption("Cadastro do CNPJ " + format_cnpj(issuer_cnpj) + " · códigos preservados como texto.")
+            if not base.empty:
+                st.dataframe(base, hide_index=True, use_container_width=True)
+            st.download_button("Baixar cadastro / modelo Excel", export_xlsx({"Equivalências":base}),
+                file_name=f"equivalencias_{issuer_cnpj}.xlsx", key=f"aud_eq_export_{run}")
+            upload = st.file_uploader("Importar DE/PARA (Excel)", type=["xlsx"], key=f"aud_eq_upload_{run}")
+            if upload is not None:
+                st.caption("Use o modelo do CNPJ exibido. Os códigos devem estar como texto no Excel, inclusive zeros iniciais.")
+                check = st.checkbox("Conferi que todos os códigos pertencem a este fornecedor", key=f"aud_eq_check_{run}")
+                if st.button("Importar equivalências", disabled=not check, key=f"aud_eq_import_{run}"):
+                    try:
+                        table = pd.read_excel(io.BytesIO(upload.getvalue()), dtype=str, keep_default_na=False)
+                        if not {"Código NF","Código ERP"}.issubset(table.columns):
+                            raise ValueError("Colunas obrigatórias: Código NF e Código ERP.")
+                        changes = {}
+                        for row in table.to_dict("records"):
+                            fiscal, erp = text_value(row["Código NF"]), text_value(row["Código ERP"])
+                            if not fiscal or not erp:
+                                raise ValueError("Há código NF ou ERP em branco.")
+                            entry = {"erp":erp,"ref":text_value(row.get("Referência")),"gtin":gtin_key(row.get("GTIN"))}
+                            if fiscal in changes and code_key(changes[fiscal]["erp"]) != code_key(erp):
+                                raise ValueError(f"Código NF {fiscal} repetido com ERP divergente.")
+                            changes[fiscal] = entry
+                        if not changes:
+                            raise ValueError("Planilha sem equivalências.")
+                        ok, error = save_equivalences(issuer_cnpj, changes)
+                        if not ok:
+                            raise ValueError(error)
+                        st.session_state.pop("aud_equivalence_cache",None)
+                        st.session_state.pop("aud_confirmed_links",None)
+                        st.session_state["aud_saved_notice"] = f"{len(changes)} equivalência(s) importada(s)."
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(str(exc))
+            remove = st.multiselect("Excluir códigos fiscais cadastrados", options=list(sorted(stored)), key=f"aud_eq_remove_{run}")
+            if st.button("Excluir selecionados", disabled=not remove, key=f"aud_eq_delete_{run}"):
+                ok, error = save_equivalences(issuer_cnpj, {}, remove=remove)
+                if ok:
+                    st.session_state.pop("aud_equivalence_cache",None)
+                    st.session_state.pop("aud_confirmed_links",None)
+                    st.session_state["aud_saved_notice"] = "Equivalências removidas."
                     st.rerun()
-    # Valores estimados são explicitamente identificados no painel e na exportação.
+                else:
+                    st.error(error)
+    # Apenas vínculos confirmados entram nos cálculos.
     safe_mapping={i:j for i,j in preview_mapping.items() if not review.loc[i]}
     report,qextra=audit(order,quote,invoice,safe_mapping,tolerance,quote_qty)
     report.loc[:len(att)-1,"Atendimento"]=att["Status"].values
@@ -729,7 +937,7 @@ def render_auditoria_compras():
             with st.expander("Itens da NF sem vínculo (possíveis extras)"):
                 st.dataframe(extra_nf[["code","desc","qty","price"]],hide_index=True,use_container_width=True)
     with tabs[2]:
-        st.metric("Impacto líquido das diferenças de preço"+(" (estim.)" if estimated else ""),br_money(report.loc[price_flags,"Impacto preço NF x pedido"].sum()))
+        st.metric("Impacto líquido das diferenças de preço"+(" (confirmado até agora)" if estimated else ""),br_money(report.loc[price_flags,"Impacto preço NF x pedido"].sum()))
         price_view=report.loc[price_flags,price_cols].copy()
         if price_view.empty:
             st.caption("Nenhuma diferença de preço identificada nos campos comparáveis.")
@@ -800,9 +1008,9 @@ def render_auditoria_compras():
         {"Indicador":"Itens a revisar","Valor":int(review.sum())},
         {"Indicador":"Vínculos prováveis","Valor":len(provisional)},
         {"Indicador":"Ausências estimadas","Valor":len(inferred_absent)},
-        {"Indicador":"Indicadores incluem estimativas","Valor":"Sim" if estimated else "Não"},
+        {"Indicador":"Auditoria pendente de confirmação","Valor":"Sim" if estimated else "Não"},
         {"Indicador":"Valor pedido","Valor":pm["Total declarado"]},
         {"Indicador":"Valor NF","Valor":nm["Total declarado"]}])
     output=export_xlsx({"Resumo":summary,"Atendimento":att,"Nao atendidos":att.loc[partial|missing],"Excessos":att.loc[over],"A revisar":att.loc[review|att["Vínculo NF"].isin(["Provável","Ausência estimada"])],"Auditoria":report,"Cotacao sem vinculo":qextra,"Pedido":order,"Cotacao":quote,"NF":invoice,"Avisos":pd.DataFrame({"Aviso":notes})})
     st.download_button("Exportar auditoria em Excel",output,file_name="Auditoria_compras.xlsx",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",type="primary",use_container_width=True)
-    st.caption("Auditoria documental de uma NF por vez. Os documentos não são enviados ao GitHub. Para DANFE de outros layouts, prefira XML.")
+    st.caption("Auditoria documental de uma NF por vez. Somente equivalências confirmadas são salvas no repositório privado de dados; os documentos não são enviados. Para DANFE de outros layouts, prefira XML.")
