@@ -587,7 +587,9 @@ def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
         if (len(literal_matches) == 1 and (literal_refs == literal).sum() == 1
                 and (literal_codes == literal).sum() == 1):
             j = literal_matches[0]
-            if (compatible(j) and unit_ok(j) and not by_gtin
+            # Unidade e quantidade são verificadas depois, na auditoria de atendimento.
+            # Uma divergência de unidade não torna desconhecida a identidade do produto.
+            if (compatible(j) and not by_gtin
                     and not (gtin and invoice_gtins.loc[j] and gtin != invoice_gtins.loc[j])):
                 trusted[i], methods[i] = j, "Referência exata na NF"
                 continue
@@ -663,7 +665,7 @@ def render_auditoria_compras():
     if not ready:
         st.caption("Selecione o pedido e a nota fiscal em Importar documentos.")
         return
-    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled,"equivalencias-v2")
+    signature=(p.file_id,q.file_id if q else None,n.file_id,unlabeled,"equivalencias-v3")
     previous=st.session_state.get("aud_result")
     refresh_metadata=bool(previous and previous[0]!=signature and tuple(previous[0][:4])==signature[:4])
     if execute or refresh_metadata:
@@ -705,9 +707,9 @@ def render_auditoria_compras():
     fortluz = issuer_cnpj == "25661463000125"
     auto, suggestions, methods = suggested_links(order, invoice, quote=quote,
         links=stored if identity_ok else {}, fortluz=fortluz)
-    if not identity_ok:
-        suggestions = {**suggestions, **auto}
-        auto, methods = {}, {}
+    # CNPJ não conciliado é um alerta documental, não uma divergência de produto.
+    # Equivalências persistentes continuam bloqueadas até confirmar a identidade.
+    # Referência literal e GTIN únicos continuam vinculados nesta auditoria.
     confirmed = st.session_state.get("aud_confirmed_links")
     if not confirmed or confirmed[0]!=signature or confirmed[1]!=run or len(confirmed)<6 or confirmed[5]!=identity_ok:
         confirmed = (signature, run, auto.copy(), set(), set(), identity_ok)
@@ -754,11 +756,11 @@ def render_auditoria_compras():
     delta=nm["Total declarado"]-pm["Total declarado"] if valid(nm["Total declarado"]) and valid(pm["Total declarado"]) else None
     c.metric("Diferença total",br_money(delta))
     if document_warning or not issuer_in_order:
-        st.warning("Identificação por CNPJ não conciliada integralmente. Confira o fornecedor e o destinatário dos documentos.")
+        st.warning("CNPJ não conciliado integralmente. Os produtos com correspondência segura são vinculados nesta auditoria, mas confirme fornecedor e destinatário antes de considerar o resultado definitivo ou memorizar equivalências.")
     st.subheader("Atendimento do pedido")
     att=attendance(order,invoice,preview_mapping,preview_absent,preview_pending)
     att["Vínculo NF"]=["A revisar" if i in pending else "Confirmado" if i in absent or mapping.get(i)!=auto.get(i) else methods.get(i,"Confirmado") for i in order.index]
-    estimated=bool(pending) or bool(att["Status"].str.contains("revisar").any())
+    estimated=bool(pending) or bool(att["Status"].str.contains("revisar").any()) or not identity_ok
     if pending:
         st.caption(f"{len(pending)} produtos aguardam revisão, incluindo {len(provisional)} sugestões. Os percentuais mostram apenas o atendimento já confirmado.")
     review=att["Status"].str.contains("revisar")
@@ -772,11 +774,11 @@ def render_auditoria_compras():
     pct_units=100*covered/requested if requested>0 else 0
     a,b=st.columns(2)
     with a:
-        st.metric("Itens integralmente atendidos"+(" (confirmado até agora)" if estimated else ""),f"{pct_items:.2f}%",help="Linhas do pedido com quantidade faturada igual ou superior à solicitada. Excesso não compensa outras faltas.")
+        st.metric("Itens integralmente atendidos"+(" (provisório)" if estimated else ""),f"{pct_items:.2f}%",help="Linhas do pedido com quantidade faturada igual ou superior à solicitada. Excesso não compensa outras faltas.")
         st.progress(min(1.0,max(0.0,pct_items/100)))
         st.caption(f"{int(full.sum())} de {len(att)} itens")
     with b:
-        st.metric("Quantidade atendida"+(" (confirmado até agora)" if estimated else ""),f"{pct_units:.2f}%",help="Soma do menor valor entre quantidade solicitada e faturada por item, dividida pela quantidade solicitada.")
+        st.metric("Quantidade atendida"+(" (provisório)" if estimated else ""),f"{pct_units:.2f}%",help="Soma do menor valor entre quantidade solicitada e faturada por item, dividida pela quantidade solicitada.")
         st.progress(min(1.0,max(0.0,pct_units/100)))
         st.caption(f"{br_qty(covered)} de {br_qty(requested)} unidades solicitadas")
     a,b,c,d=st.columns(4)
@@ -979,7 +981,7 @@ def render_auditoria_compras():
             with st.expander("Itens da NF sem vínculo (possíveis extras)"):
                 st.dataframe(extra_nf[["code","desc","qty","price"]],hide_index=True,use_container_width=True)
     with tabs[2]:
-        st.metric("Impacto líquido das diferenças de preço"+(" (confirmado até agora)" if estimated else ""),br_money(report.loc[price_flags,"Impacto preço NF x pedido"].sum()))
+        st.metric("Impacto líquido das diferenças de preço"+(" (provisório)" if estimated else ""),br_money(report.loc[price_flags,"Impacto preço NF x pedido"].sum()))
         price_view=report.loc[price_flags,price_cols].copy()
         if price_view.empty:
             st.caption("Nenhuma diferença de preço identificada nos campos comparáveis.")
