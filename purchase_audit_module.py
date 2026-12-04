@@ -326,8 +326,10 @@ def invoice_candidates(order, invoice):
             probable.append(j)
         else:
             a, b = norm(text_value(order["desc"])), norm(text_value(row["desc"]))
-            if min(len(a), len(b)) >= 12 and SequenceMatcher(None, a, b).ratio() >= .85:
-                probable.append(j)
+            if min(len(a), len(b)) >= 12:
+                similarity = SequenceMatcher(None, a, b)
+                if similarity.quick_ratio() >= .85 and similarity.ratio() >= .85:
+                    probable.append(j)
     return exact, probable
 
 
@@ -506,8 +508,10 @@ def save_equivalences(cnpj, changes, replace_existing=False, remove=()):
             return False, error
         for fiscal, entry in changes.items():
             old = links.get(fiscal)
-            if old and code_key(old.get("erp")) != code_key(entry["erp"]) and not replace_existing:
-                return False, f"Código fiscal {fiscal} já vinculado ao ERP {old.get('erp')}. Autorize a substituição ou corrija o cadastro."
+            if old and not replace_existing and (code_key(old.get("erp")) != code_key(entry["erp"]) or (old.get("gtin") and entry.get("gtin") and old["gtin"] != entry["gtin"])):
+                return False, f"Código fiscal {fiscal} possui equivalência ou GTIN divergente. Autorize a substituição ou corrija o cadastro."
+            if old and code_key(old.get("erp")) == code_key(entry["erp"]):
+                changes[fiscal] = {**old, **{k:v for k,v in entry.items() if v}}
         for fiscal in remove:
             links.pop(fiscal, None)
         links.update(changes)
@@ -541,14 +545,13 @@ def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
     if quote is not None and not quote.empty:
         for i, row in order.iterrows():
             qi, _ = quote_match(row, quote)
-            if qi is not None:
+            if qi is not None and text_value(row["ref"]) and norm(text_value(row["ref"])) == norm(text_value(quote.loc[qi].get("ref"))):
                 order_gtins[i] = gtin_key(quote.loc[qi].get("gtin"))
     for i, row in order.iterrows():
         erp = code_key(row["code"])
         known = [j for j, fiscal in invoice_codes.items()
                  if fiscal in links and code_key(links[fiscal].get("erp")) == erp]
         available = {j for j, fiscal in invoice_codes.items() if fiscal not in links}
-        exact, probable = invoice_candidates(row, invoice)
         side = _side(row["ref"], row["desc"], fortluz)
         def compatible(j):
             n = invoice.loc[j]
@@ -576,6 +579,7 @@ def suggested_links(order, invoice, fortluz=False, quote=None, links=None):
                 and compatible(by_gtin[0]) and unit_ok(by_gtin[0])):
             trusted[i], methods[i] = by_gtin[0], "GTIN confirmado"
             continue
+        exact, probable = invoice_candidates(row, invoice)
         ex = [j for j in exact if j in available and compatible(j)]
         pr = [j for j in probable if j in available and compatible(j)]
         candidates[i] = by_gtin or ex or pr
@@ -742,7 +746,7 @@ def render_auditoria_compras():
     st.subheader("Atendimento do pedido")
     att=attendance(order,invoice,preview_mapping,preview_absent,preview_pending)
     att["Vínculo NF"]=["A revisar" if i in pending else "Confirmado" if i in absent or mapping.get(i)!=auto.get(i) else methods.get(i,"Confirmado") for i in order.index]
-    estimated=bool(pending)
+    estimated=bool(pending) or bool(att["Status"].str.contains("revisar").any())
     if pending:
         st.caption(f"{len(pending)} produtos aguardam revisão, incluindo {len(provisional)} sugestões. Os percentuais mostram apenas o atendimento já confirmado.")
     review=att["Status"].str.contains("revisar")
@@ -821,6 +825,13 @@ def render_auditoria_compras():
                     changes = {}
                     conflict = False
                     if remember and identity_ok and not storage_error:
+                        all_codes = {}
+                        for i,j in newmap.items():
+                            fiscal = text_value(invoice.loc[j,"code"])
+                            erp = code_key(order.loc[i,"code"])
+                            if fiscal and fiscal in all_codes and all_codes[fiscal] != erp:
+                                conflict = True
+                            all_codes[fiscal] = erp
                         for row in editor.to_dict("records"):
                             i = row["Linha"]
                             if i not in newmap:
@@ -834,7 +845,9 @@ def render_auditoria_compras():
                             if fiscal in changes and code_key(changes[fiscal]["erp"]) != code_key(erp):
                                 conflict = True
                                 break
-                            if fiscal not in stored or code_key(stored[fiscal]["erp"]) != code_key(erp):
+                            old = stored.get(fiscal, {})
+                            if (not old or code_key(old.get("erp")) != code_key(erp)
+                                    or (entry["gtin"] and entry["gtin"] != old.get("gtin"))):
                                 changes[fiscal] = entry
                         if conflict:
                             st.error("O mesmo código fiscal foi associado a produtos ERP diferentes. Corrija antes de memorizar.")
@@ -1006,11 +1019,10 @@ def render_auditoria_compras():
         {"Indicador":"Itens não faturados","Valor":int(missing.sum())},
         {"Indicador":"Itens com excesso","Valor":int(over.sum())},
         {"Indicador":"Itens a revisar","Valor":int(review.sum())},
-        {"Indicador":"Vínculos prováveis","Valor":len(provisional)},
-        {"Indicador":"Ausências estimadas","Valor":len(inferred_absent)},
+        {"Indicador":"Sugestões ainda não confirmadas","Valor":len(provisional)},
         {"Indicador":"Auditoria pendente de confirmação","Valor":"Sim" if estimated else "Não"},
         {"Indicador":"Valor pedido","Valor":pm["Total declarado"]},
         {"Indicador":"Valor NF","Valor":nm["Total declarado"]}])
     output=export_xlsx({"Resumo":summary,"Atendimento":att,"Nao atendidos":att.loc[partial|missing],"Excessos":att.loc[over],"A revisar":att.loc[review|att["Vínculo NF"].isin(["Provável","Ausência estimada"])],"Auditoria":report,"Cotacao sem vinculo":qextra,"Pedido":order,"Cotacao":quote,"NF":invoice,"Avisos":pd.DataFrame({"Aviso":notes})})
     st.download_button("Exportar auditoria em Excel",output,file_name="Auditoria_compras.xlsx",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",type="primary",use_container_width=True)
-    st.caption("Auditoria documental de uma NF por vez. Somente equivalências confirmadas são salvas no repositório privado de dados; os documentos não são enviados. Para DANFE de outros layouts, prefira XML.")
+    st.caption("Auditoria documental de uma NF por vez. Linhas repetidas e unidades incompatíveis exigem revisão. Somente equivalências confirmadas são salvas no repositório privado de dados; os documentos não são enviados. Prefira XML.")
